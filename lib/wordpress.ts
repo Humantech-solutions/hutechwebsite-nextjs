@@ -4429,12 +4429,28 @@ const ALL_SERVICES_WITH_CATEGORIES_QUERY = `
         slug
         featuredImage { node { sourceUrl } }
         serviceFields {
+          heroTagline
           heroDescription
+          heroBgImage { node { sourceUrl } }
+          introImage { node { sourceUrl } }
+          stat1Value
+          stat1Label
+          stat2Value
+          stat2Label
+          service1Title
+          service2Title
+          service3Title
         }
         serviceCategories {
           nodes {
             name
             slug
+            parent {
+              node {
+                name
+                slug
+              }
+            }
           }
         }
         serviceSubCategories {
@@ -4448,25 +4464,25 @@ const ALL_SERVICES_WITH_CATEGORIES_QUERY = `
   }
 `;
 
+export interface ServiceListItem {
+  title: string;
+  href: string;
+  iconUrl: string;
+  bannerUrl: string;
+  tagline?: string;
+  desc: string;
+  slug: string;
+  highlights?: string[];
+  stats?: { value: string; label: string }[];
+}
+
 export interface ServiceCategoryGroup {
   category: string;
   subcategories?: {
     name: string;
-    items: {
-      title: string;
-      href: string;
-      iconUrl: string;
-      desc: string;
-      slug: string;
-    }[];
+    items: ServiceListItem[];
   }[];
-  items?: {
-    title: string;
-    href: string;
-    iconUrl: string;
-    desc: string;
-    slug: string;
-  }[];
+  items?: ServiceListItem[];
 }
 
 export interface ServicePageData {
@@ -4497,10 +4513,31 @@ export async function getServicePageData(): Promise<ServicePageData | null> {
   }
 }
 
+function matchesServiceTaxonomyCategory(cat: any, targets: string[]): boolean {
+  const slug = (cat?.slug || "").toLowerCase().trim();
+  const name = (cat?.name || "").toLowerCase().trim();
+  const parentSlug = (cat?.parent?.node?.slug || "").toLowerCase().trim();
+  const parentName = (cat?.parent?.node?.name || "").toLowerCase().trim();
+  return (
+    targets.includes(slug) ||
+    targets.includes(name) ||
+    targets.includes(parentSlug) ||
+    targets.includes(parentName)
+  );
+}
+
 export async function getServiceCategoriesWithServices(): Promise<ServiceCategoryGroup[]> {
   try {
     const raw = await fetchGraphQL(ALL_SERVICES_WITH_CATEGORIES_QUERY);
-    const nodes = raw?.data?.hutechServices?.nodes || [];
+    const allNodes = raw?.data?.hutechServices?.nodes || [];
+
+    // Filter to only include items in the "services" / "service" category
+    const nodes = allNodes.filter((svc: any) => {
+      const catNodes = svc.serviceCategories?.nodes || [];
+      return catNodes.some((cat: any) =>
+        matchesServiceTaxonomyCategory(cat, ["services", "service"])
+      );
+    });
 
     // Grouping structure: Map<CategoryName, Map<SubcategoryName, items[]>>
     const groupMap = new Map<string, Map<string, any[]>>();
@@ -4508,8 +4545,12 @@ export async function getServiceCategoriesWithServices(): Promise<ServiceCategor
     nodes.forEach((svc: any) => {
       const catNodes = svc.serviceCategories?.nodes || [];
       const subCatNodes = svc.serviceSubCategories?.nodes || [];
+      const matchedServiceCats = catNodes.filter((cat: any) =>
+        matchesServiceTaxonomyCategory(cat, ["services", "service"])
+      );
 
-      const catName = catNodes.length > 0 ? catNodes[0].name : "General Services";
+      const catName =
+        matchedServiceCats.length > 0 ? matchedServiceCats[0].name : "Services";
       const subCatName = subCatNodes.length > 0 ? subCatNodes[0].name : ""; // Empty string for no subcategory
 
       if (!groupMap.has(catName)) {
@@ -4521,12 +4562,41 @@ export async function getServiceCategoriesWithServices(): Promise<ServiceCategor
         subMap.set(subCatName, []);
       }
 
+      const sf = svc.serviceFields || {};
+      const stats: { value: string; label: string }[] = [];
+      if (sf.stat1Value || sf.stat1Label) {
+        stats.push({
+          value: String(sf.stat1Value || "").replace(/%+/g, "%").trim(),
+          label: String(sf.stat1Label || "").trim(),
+        });
+      }
+      if (sf.stat2Value || sf.stat2Label) {
+        stats.push({
+          value: String(sf.stat2Value || "").replace(/%+/g, "%").trim(),
+          label: String(sf.stat2Label || "").trim(),
+        });
+      }
+
+      const highlights = [sf.service1Title, sf.service2Title, sf.service3Title]
+        .map((s: any) => (typeof s === "string" ? s.trim() : ""))
+        .filter(Boolean);
+
+      const bannerUrl =
+        imgUrl(sf.heroBgImage) ||
+        imgUrl(svc.featuredImage) ||
+        imgUrl(sf.introImage) ||
+        "";
+
       subMap.get(subCatName)!.push({
         title: svc.title,
         slug: svc.slug,
         href: `/services/${svc.slug}`,
         iconUrl: imgUrl(svc.featuredImage) || "",
-        desc: svc.serviceFields?.heroDescription || "",
+        bannerUrl,
+        tagline: typeof sf.heroTagline === "string" ? sf.heroTagline.trim() : "",
+        desc: sf.heroDescription || "",
+        highlights,
+        stats,
       });
     });
 
@@ -4589,6 +4659,8 @@ const ALL_INDUSTRIES_QUERY = `
         excerpt
         serviceFields {
           heroDescription
+          heroBgImage { node { sourceUrl } }
+          introImage { node { sourceUrl } }
           stat1Value
           stat1Label
           stat2Value
@@ -4601,7 +4673,14 @@ const ALL_INDUSTRIES_QUERY = `
         }
         serviceCategories {
           nodes {
+            name
             slug
+            parent {
+              node {
+                name
+                slug
+              }
+            }
           }
         }
       }
@@ -4658,10 +4737,12 @@ export async function getIndustriesList(): Promise<IndustryItem[]> {
     const raw = await fetchGraphQL(ALL_INDUSTRIES_QUERY);
     const allNodes = raw?.data?.hutechServices?.nodes || [];
 
-    // Filter to only include items in the "industries" category
+    // Filter to only include items in the "industries" / "industry" category
     const nodes = allNodes.filter((item: any) => {
       const cats = item.serviceCategories?.nodes || [];
-      return cats.some((cat: any) => cat.slug === "industries" || cat.slug === "industry");
+      return cats.some((cat: any) =>
+        matchesServiceTaxonomyCategory(cat, ["industries", "industry"])
+      );
     });
 
     return nodes.map((item: any) => {
@@ -4683,7 +4764,7 @@ export async function getIndustriesList(): Promise<IndustryItem[]> {
         title: item.title,
         slug: item.slug,
         href: `/industries/${item.slug}`,
-        imageUrl: imgUrl(item.featuredImage) || "",
+        imageUrl: imgUrl(sf.heroBgImage) || imgUrl(item.featuredImage) || imgUrl(sf.introImage) || "",
         desc: sf.heroDescription || item.excerpt || "",
         stats,
         topSolutions,
@@ -4953,7 +5034,14 @@ const SITEMAP_GRAPHQL_QUERY = `
         slug
         serviceCategories {
           nodes {
+            name
             slug
+            parent {
+              node {
+                name
+                slug
+              }
+            }
           }
         }
       }
