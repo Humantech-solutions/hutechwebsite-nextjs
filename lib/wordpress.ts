@@ -122,7 +122,8 @@ export async function fetchGraphQL(query: string, variables = {}) {
 
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30000); // 30s timeout
+    const timeoutMs = process.env.NODE_ENV === "development" ? 60000 : 30000;
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
     const res = await fetch(WORDPRESS_API_URL, {
       method: "POST",
@@ -153,7 +154,7 @@ export async function fetchGraphQL(query: string, variables = {}) {
     return normalizeBlankStrings(json);
   } catch (err: any) {
     if (err.name === "AbortError") {
-      console.warn("[WP] Request timed out after 10s");
+      console.warn(`[WP] Request timed out (${process.env.NODE_ENV === "development" ? "60s" : "30s"})`);
     } else {
       console.warn("[WP] Fetch error:", err.message);
     }
@@ -1147,10 +1148,6 @@ const BLOGS_FOR_HOME_QUERY = `
         title
         date
         slug
-        postFields {
-          authorName
-          authorRole
-        }
         featuredImage { node { sourceUrl } }
       }
     }
@@ -1164,10 +1161,6 @@ const BLOGS_BY_CATEGORY_FOR_HOME_QUERY = `
         title
         date
         slug
-        postFields {
-          authorName
-          authorRole
-        }
         featuredImage { node { sourceUrl } }
       }
     }
@@ -1194,44 +1187,34 @@ export async function getHomePage(uri: string = "/"): Promise<HomepageData | nul
     const ss = acf.successStories || {};
     const wn = acf.whatsNew || {};
 
-    // ── Expertise / Industries ──────────────────────────────────────────────
+    // ── Fetch dynamic services, testimonials, and blogs in parallel ──────────
     const serviceCategory = exp.category?.nodes?.[0]?.slug || "";
     const servicesLimit = exp.postsCount ? Math.max(1, parseInt(exp.postsCount, 10)) : 100;
-
-    let dynamicServices: any[] = [];
-    if (serviceCategory) {
-      const svcRaw = await fetchGraphQL(SERVICES_BY_CATEGORY_QUERY, {
-        categorySlug: [serviceCategory],
-        limit: servicesLimit,
-      });
-      dynamicServices = svcRaw?.data?.serviceCategories?.nodes?.[0]?.hutechServices?.nodes || [];
-    } else {
-      const svcRaw = await fetchGraphQL(ALL_SERVICES_QUERY, { limit: servicesLimit });
-      dynamicServices = svcRaw?.data?.hutechServices?.nodes || [];
-    }
-
-    // ── Testimonials / Success Stories ──────────────────────────────────────
     const testimonialsLimit = ss.postsCount ? Math.max(1, parseInt(ss.postsCount, 10)) : 100;
-
-    let dynamicTestimonials: any[] = [];
-    const tRaw = await fetchGraphQL(TESTIMONIALS_FOR_HOME_QUERY, { limit: testimonialsLimit });
-    dynamicTestimonials = tRaw?.data?.hutechTestimonials?.nodes || [];
-
-    // ── Blog Posts / What's New ─────────────────────────────────────────────
     const blogCategory = wn.category?.nodes?.[0]?.slug || "";
     const blogsLimit = wn.postsCount ? Math.max(1, parseInt(wn.postsCount, 10)) : 100;
 
-    let dynamicBlogs: any[] = [];
-    if (blogCategory) {
-      const bRaw = await fetchGraphQL(BLOGS_BY_CATEGORY_FOR_HOME_QUERY, {
-        categoryName: blogCategory,
-        limit: blogsLimit,
-      });
-      dynamicBlogs = bRaw?.data?.posts?.nodes || [];
-    } else {
-      const bRaw = await fetchGraphQL(BLOGS_FOR_HOME_QUERY, { limit: blogsLimit });
-      dynamicBlogs = bRaw?.data?.posts?.nodes || [];
-    }
+    const [svcRaw, tRaw, bRaw] = await Promise.all([
+      serviceCategory
+        ? fetchGraphQL(SERVICES_BY_CATEGORY_QUERY, {
+            categorySlug: [serviceCategory],
+            limit: servicesLimit,
+          })
+        : fetchGraphQL(ALL_SERVICES_QUERY, { limit: servicesLimit }),
+      fetchGraphQL(TESTIMONIALS_FOR_HOME_QUERY, { limit: testimonialsLimit }),
+      blogCategory
+        ? fetchGraphQL(BLOGS_BY_CATEGORY_FOR_HOME_QUERY, {
+            categoryName: blogCategory,
+            limit: blogsLimit,
+          })
+        : fetchGraphQL(BLOGS_FOR_HOME_QUERY, { limit: blogsLimit }),
+    ]);
+
+    const dynamicServices: any[] = serviceCategory
+      ? svcRaw?.data?.serviceCategories?.nodes?.[0]?.hutechServices?.nodes || []
+      : svcRaw?.data?.hutechServices?.nodes || [];
+    const dynamicTestimonials: any[] = tRaw?.data?.hutechTestimonials?.nodes || [];
+    const dynamicBlogs: any[] = bRaw?.data?.posts?.nodes || [];
 
     return transformHomePage(raw, dynamicServices, dynamicTestimonials, dynamicBlogs);
   } catch (err) {
@@ -1312,10 +1295,6 @@ const BLOGS_QUERY = `
         slug
         title
         date
-        postFields {
-          authorName
-          authorRole
-        }
         excerpt(format: RENDERED)
         featuredImage {
           node {
@@ -1349,10 +1328,6 @@ const BLOG_BY_SLUG_QUERY = `
       slug
       title
       date
-      postFields {
-        authorName
-        authorRole
-      }
       content(format: RENDERED)
       excerpt(format: RENDERED)
       featuredImage {
@@ -4239,10 +4214,6 @@ const BLOGS_BY_CATEGORY_QUERY = `
         slug
         title
         date
-        postFields {
-          authorName
-          authorRole
-        }
         excerpt(format: RENDERED)
         featuredImage {
           node {
