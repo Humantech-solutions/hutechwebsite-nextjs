@@ -347,7 +347,7 @@ const RECRUIT_PRO_API_URL =
   "https://apis.recruitpro.hutechsolutions.in";
 
 const RECRUIT_PRO_BOARD_ID =
-  process.env.RECRUIT_PRO_COMPANY_ID || "8bbf3624-215a-48a8-8eab-eb814fc60d48";
+  process.env.RECRUIT_PRO_COMPANY_ID || "eb655550-e813-4c9c-96ba-852388101be8";
 
 // const RECRUIT_PRO_TOKEN =
 //   process.env.RECRUIT_PRO_TOKEN ||
@@ -459,28 +459,30 @@ function mapRecruitProJob(raw: RecruitProJob) {
   const superpowersBullets = parseBulletPoints(raw.superpowers);
   const benefitsBullets = parseBulletPoints(raw.benefits);
 
-  // Derive department from title keywords
+  // Prefer department from RecruitPro API if provided, otherwise derive from title keywords
   const titleLower = raw.title.toLowerCase();
-  let department = "Engineering";
-  if (titleLower.includes("design") || titleLower.includes("ui") || titleLower.includes("ux"))
-    department = "Design";
-  else if (titleLower.includes("sales") || titleLower.includes("business"))
-    department = "Sales & Business";
-  else if (titleLower.includes("data") || titleLower.includes("ai") || titleLower.includes("ml"))
-    department = "Data & AI";
-  else if (
-    titleLower.includes("devops") ||
-    titleLower.includes("cloud") ||
-    titleLower.includes("sre")
-  )
-    department = "DevOps & Cloud";
-  else if (
-    titleLower.includes("manager") ||
-    titleLower.includes("lead") ||
-    titleLower.includes("senior") ||
-    titleLower.includes("project")
-  )
-    department = "Management";
+  let department = raw.department?.trim() || "Engineering";
+  if (!raw.department?.trim()) {
+    if (titleLower.includes("design") || titleLower.includes("ui") || titleLower.includes("ux"))
+      department = "Design";
+    else if (titleLower.includes("sales") || titleLower.includes("business"))
+      department = "Sales & Business";
+    else if (titleLower.includes("data") || titleLower.includes("ai") || titleLower.includes("ml"))
+      department = "Data & AI";
+    else if (
+      titleLower.includes("devops") ||
+      titleLower.includes("cloud") ||
+      titleLower.includes("sre")
+    )
+      department = "DevOps & Cloud";
+    else if (
+      titleLower.includes("manager") ||
+      titleLower.includes("lead") ||
+      titleLower.includes("senior") ||
+      titleLower.includes("project")
+    )
+      department = "Management";
+  }
 
   const ctcRange = raw.minCtc && raw.maxCtc ? `₹${raw.minCtc}L – ₹${raw.maxCtc}L` : "";
 
@@ -529,16 +531,12 @@ function mapRecruitProJob(raw: RecruitProJob) {
 
 /**
  * Fetches all enabled jobs from the RecruitPro HR platform.
- * Falls back to an empty array on any network or parse error.
+ * Falls back to matching Hutech jobs via /api/careers + /api/jobs/public
+ * if the configured board ID returns empty.
  */
 export async function getRecruitProJobs() {
   try {
-    const url =
-      "https://apis.recruitpro.hutechsolutions.in/api/jobs/board/8bbf3624-215a-48a8-8eab-eb814fc60d48";
-    // const token =
-    //   process.env.RECRUIT_PRO_TOKEN ||
-    //   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiI3MmZiNDcyMC0wOWI2LTQ5ZjUtOGI4MS1jZWQxYmYzOTcyZGMiLCJlbWFpbCI6ImdsYWRzdG9uQGh1dGVjaHNvbHV0aW9ucy5jb20iLCJyb2xlIjoicmVjcnVpdGVyIiwiY29tcGFueUlkIjoiODljNTQ5MzktN2IyNC00ZWRkLWE5MjgtZTVlMGNlZDY3MjE5IiwibmFtZSI6IlphbWVlciIsImlhdCI6MTc4NjM1ODI2MiwiZXhwIjoxNzg2OTYzMDYyfQ.TalHIz05g8iwdrhiY01wwJvojVtndqNENzJbGLq9SuM";
-
+    const url = `${RECRUIT_PRO_API_URL}/api/jobs/board/${RECRUIT_PRO_BOARD_ID}`;
     const res = await fetch(url, {
       headers: {
         "Content-Type": "application/json",
@@ -546,20 +544,48 @@ export async function getRecruitProJobs() {
       next: { revalidate: 0 },
     });
 
-    if (!res.ok) {
-      console.warn(
-        "[RecruitPro] Failed to fetch jobs:",
-        res.status,
-        "from URL:",
-        url,
-        "- Returning empty array."
-      );
-      return [];
+    if (res.ok) {
+      const data = await res.json();
+      const jobs: RecruitProJob[] = data?.jobs || [];
+      const enabledJobs = jobs.filter((j) => j.enabled !== false);
+      if (enabledJobs.length > 0) {
+        return enabledJobs.map(mapRecruitProJob);
+      }
+    } else {
+      console.warn("[RecruitPro] Board fetch failed:", res.status, "from URL:", url);
     }
 
-    const data = await res.json();
-    const jobs: RecruitProJob[] = data?.jobs || [];
-    return jobs.filter((j) => j.enabled !== false).map(mapRecruitProJob);
+    // Fallback: resolve Hutech's active jobs via /api/careers + /api/jobs/public
+    // so stale board IDs in env config still render Hutech openings without client jobs.
+    const [careersRes, publicRes] = await Promise.all([
+      fetch(`${RECRUIT_PRO_API_URL}/api/careers`, {
+        headers: { "Content-Type": "application/json" },
+        next: { revalidate: 0 },
+      }),
+      fetch(`${RECRUIT_PRO_API_URL}/api/jobs/public`, {
+        headers: { "Content-Type": "application/json" },
+        next: { revalidate: 0 },
+      }),
+    ]);
+
+    if (careersRes.ok && publicRes.ok) {
+      const careersData = await careersRes.json();
+      const publicData = await publicRes.json();
+      const hutechJobIds = new Set<string>(
+        ((careersData?.jobs || []) as Array<{ id?: string; companyName?: string }>)
+          .filter((j) => j.id && (j.companyName || "").toLowerCase().includes("hutech"))
+          .map((j) => j.id as string)
+      );
+
+      if (hutechJobIds.size > 0) {
+        const publicJobs: RecruitProJob[] = publicData?.jobs || [];
+        return publicJobs
+          .filter((j) => j.enabled !== false && hutechJobIds.has(j.id))
+          .map(mapRecruitProJob);
+      }
+    }
+
+    return [];
   } catch (err) {
     console.warn("[RecruitPro] getRecruitProJobs error:", err, "- Returning empty array.");
     return [];

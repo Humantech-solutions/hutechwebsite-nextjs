@@ -25,7 +25,7 @@ To deploy this project to Hostinger, you need to upload the source code (excludi
 Open your terminal (PowerShell) inside the project folder and run this exact command to generate `deploy.zip`:
 
 ```powershell
-$exclude = @("node_modules", "out", ".git", ".next"); $items = Get-ChildItem -Force | Where-Object { $_.Name -notin $exclude }; Compress-Archive -Path ($items.FullName) -DestinationPath "deploy.zip" -Force; Write-Host "✅ Created deploy.zip"
+$exclude = @("node_modules", "out", ".git", ".next", "deploy.zip", ".env.local"); $items = Get-ChildItem -Force | Where-Object { $_.Name -notin $exclude }; Compress-Archive -Path ($items.FullName) -DestinationPath "deploy.zip" -Force; Write-Host "✅ Created deploy.zip"
 ```
 
 ### Step 2: Upload to Hostinger

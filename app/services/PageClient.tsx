@@ -1,171 +1,205 @@
 "use client";
 
 import {
-  Cpu,
-  Cloud,
-  BarChart,
-  Settings,
-  ShoppingCart,
-  Zap,
-  ShieldCheck,
-  Database,
-  Globe,
-  TrendingUp,
-  MoveRight,
-  Briefcase,
+  ArrowRight,
+  ArrowUpRight,
+  CheckCircle2,
+  Layers,
   Sparkles,
 } from "lucide-react";
 import Link from "next/link";
 import { motion as Motion } from "framer-motion";
 import { Breadcrumbs } from "@/components/Breadcrumbs";
 import { Meta } from "@/components/Meta";
-import { ServiceCategoryGroup } from "@/lib/wordpress";
+import { ImageWithFallback } from "@/components/figma/ImageWithFallback";
+import { ServiceCategoryGroup, ServiceListItem } from "@/lib/wordpress";
 import { renderTitle } from "@/lib/utils";
 
-const BRAND_ORANGE = "#F99D1C";
-const BRAND_BLUE = "#001A3D";
-
-const ICON_MAP: Record<string, React.ReactNode> = {
-  "ai-ml": <Cpu className="h-8 w-8 text-[#F99D1C]" />,
-  "cloud-transformation": <Cloud className="h-8 w-8 text-[#F99D1C]" />,
-  "devops": <Settings className="h-8 w-8 text-[#F99D1C]" />,
-  "data-engineering": <Database className="h-8 w-8 text-[#F99D1C]" />,
-  "data-visualization-reporting": <BarChart className="h-8 w-8 text-[#F99D1C]" />,
-  "erp": <Database className="h-8 w-8 text-[#F99D1C]" />,
-  "application-development-maintenance": <Settings className="h-8 w-8 text-[#F99D1C]" />,
-  "fintech": <TrendingUp className="h-8 w-8 text-[#F99D1C]" />,
-  "ecommerce": <ShoppingCart className="h-8 w-8 text-[#F99D1C]" />,
-  "consulting": <Briefcase className="h-8 w-8 text-[#F99D1C]" />,
-  "ai-consulting": <Sparkles className="h-8 w-8 text-[#F99D1C]" />,
-  "iot": <Zap className="h-8 w-8 text-[#F99D1C]" />,
-  "cybersecurity": <ShieldCheck className="h-8 w-8 text-[#F99D1C]" />,
-};
-
-const SERVICE_CATEGORIES: any[] = [
+const SERVICE_CATEGORIES: ServiceCategoryGroup[] = [
   {
-    category: "Cloud, Data and AI",
+    category: "Services",
     items: [
       {
         title: "AI/ML Solutions",
+        slug: "ai-ml",
         href: "/services/ai-ml",
-        icon: <Cpu className="h-8 w-8 text-[#F99D1C]" />,
-        desc: "Autonomous systems and predictive analytics.",
+        iconUrl: "",
+        bannerUrl: "",
+        tagline: "INTELLIGENCE REDEFINED",
+        desc: "Autonomous systems, generative AI, and predictive analytics engineered for enterprise scale.",
+        highlights: [
+          "AI Strategy & Consulting",
+          "Custom AI Application Development",
+          "Generative AI & LLMs",
+        ],
+        stats: [
+          { value: "50+", label: "Models Deployed" },
+          { value: "95%", label: "Avg Accuracy" },
+        ],
       },
       {
         title: "Cloud Transformation",
+        slug: "cloud-transformation",
         href: "/services/cloud-transformation",
-        icon: <Cloud className="h-8 w-8 text-[#F99D1C]" />,
-        desc: "Modernizing legacy apps for the cloud.",
+        iconUrl: "",
+        bannerUrl: "",
+        tagline: "CLOUD EXCELLENCE",
+        desc: "Modernizing legacy applications and migrating mission-critical workloads to resilient cloud-native platforms.",
+        highlights: [
+          "Cloud Strategy & Consulting",
+          "Cloud Migration Services",
+          "Cloud-Native Architecture",
+        ],
+        stats: [
+          { value: "50+", label: "Migrations" },
+          { value: "40%", label: "Cost Savings" },
+        ],
       },
       {
         title: "SRE & DevOps Services",
+        slug: "devops",
         href: "/services/devops",
-        icon: <Settings className="h-8 w-8 text-[#F99D1C]" />,
-        desc: "Ensuring site reliability and efficient deployment.",
-      },
-      {
-        title: "Data Engineering",
-        href: "/services/data-engineering",
-        icon: <Database className="h-8 w-8 text-[#F99D1C]" />,
-        desc: "Robust data pipelines and scalable warehouse architectures.",
-      },
-      {
-        title: "Data Visualization and Reporting",
-        href: "/services/data-visualization-reporting",
-        icon: <BarChart className="h-8 w-8 text-[#F99D1C]" />,
-        desc: "Interactive dashboards and real-time business intelligence reporting.",
-      },
-    ],
-  },
-  {
-    category: "Enterprise Engineering",
-    items: [
-      {
-        title: "Enterprise Digital Solutions",
-        href: "/services/erp",
-        icon: <Database className="h-8 w-8 text-[#F99D1C]" />,
-        desc: "Optimizing enterprise resource management.",
-      },
-      {
-        title: "Development and Maintenance",
-        href: "/services/application-development-maintenance",
-        icon: <Settings className="h-8 w-8 text-[#F99D1C]" />,
-        desc: "End-to-end application lifecycle management.",
-      },
-    ],
-  },
-  {
-    category: "Specialized Services",
-    items: [
-      {
-        title: "Banking & Financial Services",
-        href: "/services/fintech",
-        icon: <TrendingUp className="h-8 w-8 text-[#F99D1C]" />,
-        desc: "Secure banking and payment platforms.",
-      },
-      {
-        title: "Ecommerce Development",
-        href: "/services/ecommerce",
-        icon: <ShoppingCart className="h-8 w-8 text-[#F99D1C]" />,
-        desc: "Scalable retail and marketplace systems.",
-      },
-      {
-        title: "Consulting Service",
-        href: "/services/consulting",
-        icon: <Briefcase className="h-8 w-8 text-[#F99D1C]" />,
-        desc: "Expert business and technology strategy consulting.",
-      },
-      {
-        title: "AI Consulting & Prompt Engineering",
-        href: "/services/ai-consulting",
-        icon: <Sparkles className="h-8 w-8 text-[#F99D1C]" />,
-        desc: "Maximize LLM potential with expert AI strategy and advanced prompt design.",
-      },
-      {
-        title: "IOT (Internet of Things)",
-        href: "/services/iot",
-        icon: <Zap className="h-8 w-8 text-[#F99D1C]" />,
-        desc: "Connected ecosystems and smart hardware solutions.",
-      },
-      {
-        title: "Cybersecurity",
-        href: "/services/cybersecurity",
-        icon: <ShieldCheck className="h-8 w-8 text-[#F99D1C]" />,
-        desc: "Protecting your digital assets with advanced defense.",
+        iconUrl: "",
+        bannerUrl: "",
+        tagline: "DEVOPS EXCELLENCE",
+        desc: "Automated CI/CD delivery pipelines, Infrastructure as Code, and site reliability engineering.",
+        highlights: [
+          "DevOps Consulting",
+          "CI/CD Pipeline Automation",
+          "Infrastructure as Code",
+        ],
+        stats: [
+          { value: "600+", label: "Pipelines Built" },
+          { value: "80%", label: "Faster Releases" },
+        ],
       },
     ],
   },
 ];
 
-const ServiceCard = ({ item, itemIdx }: { item: any; itemIdx: number }) => (
-  <Link href={item.href}>
-    <Motion.div
-      initial={{ opacity: 0, y: 20 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true }}
-      transition={{ delay: itemIdx * 0.1 }}
-      className="group h-full cursor-pointer rounded-[2.5rem] border border-gray-100 bg-gray-50 p-12 transition-all duration-500 hover:bg-white hover:shadow-2xl"
-    >
-      <div className="mb-10 w-fit rounded-2xl bg-white p-4 shadow-sm transition-colors group-hover:bg-[#F99D1C]/10">
-        {item.iconUrl ? (
-          <img src={item.iconUrl} alt={item.title} className="h-8 w-8 object-contain" />
-        ) : (
-          item.icon || (item.slug && ICON_MAP[item.slug]) || <Settings className="h-8 w-8 text-[#F99D1C]" />
-        )}
-      </div>
-      <h3 className="display-font mb-6 text-2xl font-semibold tracking-tight text-[#001A3D] transition-colors group-hover:text-[#F99D1C]">
-        {item.title}
-      </h3>
-      <p className="mb-10 text-base leading-relaxed font-medium text-gray-500">
-        {item.desc}
-      </p>
-      <div className="mt-auto flex items-center text-[11px] font-semibold tracking-wide text-[#001A3D]">
-        Learn More{" "}
-        <MoveRight className="ml-3 h-4 w-4 transition-transform group-hover:translate-x-2" />
-      </div>
-    </Motion.div>
-  </Link>
-);
+function ServiceCard({
+  item,
+  itemIdx,
+}: {
+  item: ServiceListItem;
+  itemIdx: number;
+}) {
+  const bannerImage = item.bannerUrl || item.iconUrl || "";
+  const indexLabel = String(itemIdx + 1).padStart(2, "0");
+  const stats = (item.stats || []).filter((s) => s.value || s.label).slice(0, 2);
+  const highlights = (item.highlights || []).filter(Boolean).slice(0, 2);
+
+  return (
+    <Link href={item.href} className="group block h-full">
+      <Motion.article
+        initial={{ opacity: 0, y: 16 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true }}
+        transition={{ duration: 0.4, delay: (itemIdx % 3) * 0.06 }}
+        className="relative flex h-full flex-col overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-[0_6px_24px_rgba(0,26,61,0.05)] transition-all duration-300 hover:-translate-y-1 hover:border-[#0171c1]/40 hover:shadow-[0_18px_40px_rgba(0,26,61,0.12)]"
+      >
+        {/* Compact Banner Image Header */}
+        <div className="relative h-44 w-full overflow-hidden bg-[#001A3D]">
+          {bannerImage ? (
+            <ImageWithFallback
+              src={bannerImage}
+              alt={item.title}
+              className="h-full w-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-105"
+            />
+          ) : (
+            <div
+              className="h-full w-full opacity-90"
+              style={{
+                background:
+                  "radial-gradient(circle at 20% 20%, rgba(1,113,193,0.45), transparent 55%), radial-gradient(circle at 85% 80%, rgba(249,157,28,0.28), transparent 50%), linear-gradient(135deg, #001A3D 0%, #002B5B 100%)",
+              }}
+            />
+          )}
+
+          {/* Subtle grid texture & gradient scrim */}
+          <div
+            className="pointer-events-none absolute inset-0 opacity-[0.06]"
+            style={{
+              backgroundImage:
+                "linear-gradient(rgba(255,255,255,0.7) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.7) 1px, transparent 1px)",
+              backgroundSize: "24px 24px",
+            }}
+          />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#00132B]/90 via-[#001A3D]/35 to-black/20" />
+
+          {/* Top Bar inside Banner: Index + Tagline + Corner Arrow */}
+          <div className="absolute inset-x-3.5 top-3 flex items-center justify-between gap-2">
+            <div className="inline-flex max-w-[82%] items-center gap-1.5 rounded-full border border-white/15 bg-[#00132B]/70 px-2.5 py-0.5 backdrop-blur-md">
+              <span className="text-[10px] font-bold tracking-widest text-[#F99D1C]">
+                {indexLabel}
+              </span>
+              {item.tagline ? (
+                <>
+                  <span className="h-2.5 w-[1px] bg-white/25" />
+                  <span className="truncate text-[9px] font-semibold tracking-[0.12em] text-white/90 uppercase">
+                    {item.tagline}
+                  </span>
+                </>
+              ) : null}
+            </div>
+
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white backdrop-blur-md transition-all duration-300 group-hover:border-[#F99D1C] group-hover:bg-[#F99D1C] group-hover:text-[#001A3D]">
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </div>
+          </div>
+
+          {/* Bottom Floating Stat Chips inside Banner */}
+          {stats.length > 0 && (
+            <div className="absolute inset-x-3.5 bottom-3 flex flex-wrap gap-1.5">
+              {stats.map((stat, idx) => (
+                <div
+                  key={idx}
+                  className="inline-flex items-baseline gap-1 rounded-md border border-white/15 bg-[#00132B]/75 px-2 py-0.5 backdrop-blur-md"
+                >
+                  <span className="text-[11px] font-bold text-[#F99D1C]">
+                    {stat.value}
+                  </span>
+                  <span className="text-[9px] font-medium tracking-wide text-white/85">
+                    {stat.label}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Accent Divider Strip */}
+        <div className="h-[2.5px] w-full bg-gradient-to-r from-[#F99D1C] via-[#0171c1] to-[#001A3D] opacity-80" />
+
+        {/* Compact Card Content Body */}
+        <div className="flex flex-1 flex-col p-5">
+          <h3 className="display-font line-clamp-2 text-lg font-bold leading-snug tracking-tight text-[#001A3D] transition-colors duration-300 group-hover:text-[#0171c1]">
+            {item.title}
+          </h3>
+
+          <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-gray-600">
+            {item.desc}
+          </p>
+
+          {/* Compact Capability Pills */}
+          {highlights.length > 0 && (
+            <div className="mt-auto flex flex-wrap gap-1.5 pt-3.5">
+              {highlights.map((cap, idx) => (
+                <span
+                  key={idx}
+                  className="inline-flex max-w-full items-center gap-1 rounded-md border border-gray-200/80 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-gray-700"
+                >
+                  <CheckCircle2 className="h-3 w-3 shrink-0 text-[#0171c1]" />
+                  <span className="truncate">{cap}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </Motion.article>
+    </Link>
+  );
+}
 
 export default function Services({
   pageTitle,
@@ -178,56 +212,115 @@ export default function Services({
   serviceCategories?: ServiceCategoryGroup[];
   pageData?: any;
 }) {
-  const categoriesToRender = serviceCategories && serviceCategories.length > 0 
-    ? serviceCategories 
-    : SERVICE_CATEGORIES;
+  const categoriesToRender =
+    serviceCategories && serviceCategories.length > 0
+      ? serviceCategories
+      : SERVICE_CATEGORIES;
 
-  const displayTitle = pageTitle || "Comprehensive Technology Services for |Complex Businesses.";
-  const displayDescription = pageDescription || "From strategic consulting to full-cycle development, we provide the technical edge needed to dominate your industry.";
+  const totalServicesCount = categoriesToRender.reduce((acc, cat) => {
+    const direct = cat.items?.length || 0;
+    const sub = (cat.subcategories || []).reduce(
+      (sAcc, sc) => sAcc + (sc.items?.length || 0),
+      0
+    );
+    return acc + direct + sub;
+  }, 0);
+
+  const displayTitle =
+    pageTitle || "Comprehensive Technology Services for |Complex Businesses.";
+  const displayDescription =
+    pageDescription ||
+    "From strategic consulting to full-cycle development, we provide the technical edge needed to dominate your industry.";
 
   return (
-    <div className="bg-white">
+    <div className="bg-white text-gray-900">
       <Meta
         title="Our Services | Hutech Solutions"
-        description="Comprehensive technology services including AI/ML, Data Engineering, SRE & DevOps, and IOT solutions."
+        description="Comprehensive technology services including governance, risk management, cybersecurity, cloud, and AI engineering solutions."
       />
       <Breadcrumbs variant="light" />
-      <section className="relative flex h-[450px] items-center overflow-hidden border-b border-gray-200 bg-gray-50">
-        <div className="absolute top-0 right-0 h-full w-1/4 translate-x-1/2 -skew-x-12 bg-[#F99D1C]/5"></div>
-        <div className="relative z-10 mx-auto w-full max-w-[1280px] px-6 text-left lg:px-20">
-          <div className="max-w-5xl">
-            <span className="text-xs font-semibold tracking-wide text-[#F99D1C]">
-              {pageData?.expertiseLabel || "Our Expertise"}
-            </span>
-            <h1 className="display-font mt-8 text-5xl leading-[1.1] font-semibold tracking-tight text-[#001A3D] md:text-7xl">
-              {renderTitle(displayTitle)}
+
+      {/* Modern Hero Banner */}
+      <section className="relative overflow-hidden bg-[#001A3D] py-16 text-white sm:py-20 lg:py-24">
+        {/* Architectural grid background */}
+        <div
+          className="pointer-events-none absolute inset-0 opacity-[0.05]"
+          style={{
+            backgroundImage:
+              "linear-gradient(rgba(255,255,255,0.7) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.7) 1px, transparent 1px)",
+            backgroundSize: "40px 40px",
+          }}
+        />
+        {/* Ambient radial accents */}
+        <div className="pointer-events-none absolute -top-32 left-1/4 h-[380px] w-[480px] rounded-full bg-[#0171c1]/25 blur-[120px]" />
+        <div className="pointer-events-none absolute right-0 bottom-0 h-[340px] w-[420px] rounded-full bg-[#F99D1C]/15 blur-[130px]" />
+
+        <div className="relative z-10 mx-auto max-w-[1280px] px-6 lg:px-20">
+          <Motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6 }}
+            className="max-w-4xl"
+          >
+            <div className="mb-5 flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="block h-[2px] w-7 bg-[#F99D1C]" />
+                <span className="text-xs font-bold tracking-[0.22em] text-[#F99D1C] uppercase">
+                  {pageData?.expertiseLabel || "Our Expertise"}
+                </span>
+              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-semibold text-white/90 backdrop-blur-sm">
+                <Layers className="h-3.5 w-3.5 text-[#F99D1C]" />
+                {totalServicesCount}{" "}
+                {totalServicesCount === 1 ? "Service Practice" : "Service Practices"}
+              </span>
+            </div>
+
+            <h1 className="display-font text-3xl leading-[1.12] font-semibold tracking-tight text-white sm:text-5xl lg:text-6xl">
+              {renderTitle(
+                displayTitle,
+                "text-white",
+                "text-[#F99D1C]",
+                "text-[#38bdf8]"
+              )}
             </h1>
-            <p className="mt-10 max-w-2xl text-xl font-medium text-gray-500">
+
+            <p className="mt-6 max-w-2xl text-base leading-relaxed font-normal text-gray-300 sm:text-lg">
               {displayDescription}
             </p>
-          </div>
+          </Motion.div>
         </div>
       </section>
 
-      <section className="py-20">
+      {/* Services Cards Showcase */}
+      <section className="relative bg-gradient-to-b from-[#F8FAFC] to-white py-12 sm:py-16">
         <div className="mx-auto max-w-[1280px] px-6 lg:px-20">
-          {categoriesToRender.map((cat, idx) => (
-            <div key={cat.category} className={`mb-32 last:mb-0`}>
-
-              
-              {(cat.subcategories as any) && cat.subcategories.length > 0 && (
-                <div className="space-y-20">
-                  {cat.subcategories.map((subcat: any) => (
+          {categoriesToRender.map((cat) => (
+            <div key={cat.category} className="mb-14 last:mb-0">
+              {/* Subcategories (if present) */}
+              {cat.subcategories && cat.subcategories.length > 0 && (
+                <div className="space-y-12">
+                  {cat.subcategories.map((subcat) => (
                     <div key={subcat.name}>
-                      <div className="mb-16 flex items-center space-x-4">
-                        <div className="h-[2px] w-12 bg-[#F99D1C]"></div>
-                        <h2 className="display-font text-sm font-semibold tracking-wide text-[#001A3D]">
-                          {subcat.name}
-                        </h2>
+                      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-gray-200/80 pb-3">
+                        <div className="flex items-center gap-3">
+                          <span className="h-1.5 w-8 rounded-full bg-[#F99D1C]" />
+                          <h2 className="display-font text-lg font-bold tracking-tight text-[#001A3D] sm:text-xl">
+                            {subcat.name}
+                          </h2>
+                        </div>
+                        <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-[#0171c1]">
+                          {subcat.items.length}{" "}
+                          {subcat.items.length === 1 ? "Service" : "Services"}
+                        </span>
                       </div>
-                      <div className="grid grid-cols-1 gap-8 md:grid-cols-2 lg:grid-cols-3">
-                        {subcat.items.map((item: any, itemIdx: number) => (
-                          <ServiceCard key={item.title} item={item} itemIdx={itemIdx} />
+                      <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+                        {subcat.items.map((item, itemIdx) => (
+                          <ServiceCard
+                            key={item.slug || item.title}
+                            item={item}
+                            itemIdx={itemIdx}
+                          />
                         ))}
                       </div>
                     </div>
@@ -235,11 +328,36 @@ export default function Services({
                 </div>
               )}
 
+              {/* Direct Items under Category */}
               {cat.items && cat.items.length > 0 && (
-                <div className={(cat.subcategories as any) && cat.subcategories.length > 0 ? "mt-20" : ""}>
-                  <div className="grid grid-cols-1 gap-8 md:grid-cols-2 lg:grid-cols-3">
-                    {cat.items.map((item: any, itemIdx: number) => (
-                      <ServiceCard key={item.title} item={item} itemIdx={itemIdx} />
+                <div
+                  className={
+                    cat.subcategories && cat.subcategories.length > 0
+                      ? "mt-12"
+                      : ""
+                  }
+                >
+                  <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-gray-200/80 pb-3">
+                    <div className="flex items-center gap-3">
+                      <span className="h-1.5 w-8 rounded-full bg-[#F99D1C]" />
+                      <h2 className="display-font text-lg font-bold tracking-tight text-[#001A3D] sm:text-2xl">
+                        {cat.category}
+                      </h2>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-[#0171c1]">
+                      <Sparkles className="h-3.5 w-3.5 text-[#F99D1C]" />
+                      {cat.items.length}{" "}
+                      {cat.items.length === 1 ? "Service" : "Services"}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+                    {cat.items.map((item, itemIdx) => (
+                      <ServiceCard
+                        key={item.slug || item.title}
+                        item={item}
+                        itemIdx={itemIdx}
+                      />
                     ))}
                   </div>
                 </div>
@@ -249,25 +367,47 @@ export default function Services({
         </div>
       </section>
 
-      {/* Trust Banner */}
-      <section className="relative overflow-hidden bg-[#001A3D] py-24 text-white">
-        <div className="pointer-events-none absolute top-1/2 left-1/2 h-full w-full -translate-x-1/2 -translate-y-1/2 opacity-5">
-          <svg viewBox="0 0 100 100" className="h-full w-full">
-            <circle cx="50" cy="50" r="40" stroke="white" strokeWidth="0.1" fill="none" />
-          </svg>
-        </div>
-        <div className="relative z-10 mx-auto flex max-w-[1280px] flex-col items-center justify-between gap-12 px-6 md:flex-row lg:px-20">
-          <div className="display-font max-w-2xl text-3xl leading-tight font-semibold tracking-tight">
-            {pageData?.ctaTitle ? renderTitle(pageData.ctaTitle) : (
-              <>Ready to engineer your next <span className="text-[#F99D1C]">breakthrough?</span></>
-            )}
+      {/* Trust CTA Banner */}
+      <section className="bg-white py-12 sm:py-16">
+        <div className="mx-auto max-w-[1280px] px-6 lg:px-20">
+          <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#00132B] via-[#001A3D] to-[#002B5B] p-8 text-white shadow-2xl sm:p-12 lg:p-16">
+            <div className="pointer-events-none absolute -top-20 right-0 h-72 w-72 rounded-full bg-[#0171c1]/25 blur-[100px]" />
+            <div className="pointer-events-none absolute -bottom-24 left-1/3 h-64 w-64 rounded-full bg-[#F99D1C]/15 blur-[100px]" />
+
+            <div className="relative z-10 flex flex-col items-start justify-between gap-8 lg:flex-row lg:items-center">
+              <div className="max-w-2xl space-y-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="h-[2px] w-7 bg-[#F99D1C]" />
+                  <span className="text-[11px] font-bold tracking-[0.22em] text-[#F99D1C] uppercase">
+                    Partner With Hutech
+                  </span>
+                </div>
+                <div className="display-font text-2xl leading-tight font-semibold tracking-tight sm:text-3xl lg:text-4xl">
+                  {pageData?.ctaTitle ? (
+                    renderTitle(
+                      pageData.ctaTitle,
+                      "text-white",
+                      "text-[#F99D1C]",
+                      "text-[#38bdf8]"
+                    )
+                  ) : (
+                    <>
+                      Ready to engineer your next{" "}
+                      <span className="text-[#F99D1C]">breakthrough?</span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <Link
+                href={pageData?.ctaBtnLink || "/contact"}
+                className="inline-flex shrink-0 items-center gap-3 rounded-xl bg-[#F99D1C] px-8 py-4 text-xs font-bold tracking-wider text-[#001A3D] uppercase shadow-lg shadow-[#F99D1C]/25 transition-all duration-300 hover:bg-white hover:text-[#001A3D]"
+              >
+                <span>{pageData?.ctaBtnText || "Start a Project"}</span>
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </div>
           </div>
-          <Link
-            href={pageData?.ctaBtnLink || "/contact"}
-            className="rounded-sm bg-[#F99D1C] px-12 py-5 text-xs font-bold tracking-wide text-[#001A3D] shadow-xl shadow-[#F99D1C]/20 transition-all hover:bg-[#ff9d00]"
-          >
-            {pageData?.ctaBtnText || "Start a Project"}
-          </Link>
         </div>
       </section>
     </div>

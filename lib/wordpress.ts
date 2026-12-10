@@ -1,3 +1,8 @@
+import { MASTER_PAGE_DATA } from "@/lib/data/legacy-modernization";
+import type { ModernProductData } from "@/components/products/ModernProductTemplate";
+import { PRODUCT_1_DATA } from "@/lib/product-1-data";
+import { DEFAULT_PRODUCTS, getDefaultProduct, toProductAdapter, type ProductItem } from "@/lib/product-catalog";
+import { mapProductToModernData } from "@/lib/product-adapter";
 import { CaseStudy } from "@/lib/data/case-studies";
 import { getIPublishAllBlogs } from "@/lib/ipublish";
 // WordPress GraphQL API integration for Hutech Solutions
@@ -117,7 +122,8 @@ export async function fetchGraphQL(query: string, variables = {}) {
 
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30000); // 30s timeout
+    const timeoutMs = process.env.NODE_ENV === "development" ? 60000 : 30000;
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
     const res = await fetch(WORDPRESS_API_URL, {
       method: "POST",
@@ -132,11 +138,12 @@ export async function fetchGraphQL(query: string, variables = {}) {
     clearTimeout(timeout);
 
     if (!res.ok) {
-      console.warn(`[WP] HTTP ${res.status}: ${res.statusText}`);
+      const queryPreview = query.trim().split("\n")[0].trim().slice(0, 80);
+      console.warn(`[WP] HTTP ${res.status}: ${res.statusText} [${queryPreview}]`);
       try {
         const text = await res.text();
         console.warn(`[WP] Error Body: ${text}`);
-      } catch (e) {}
+      } catch (e) { }
       return { data: null, errors: [{ message: `HTTP ${res.status}` }] };
     }
 
@@ -147,7 +154,7 @@ export async function fetchGraphQL(query: string, variables = {}) {
     return normalizeBlankStrings(json);
   } catch (err: any) {
     if (err.name === "AbortError") {
-      console.warn("[WP] Request timed out after 10s");
+      console.warn(`[WP] Request timed out (${process.env.NODE_ENV === "development" ? "60s" : "30s"})`);
     } else {
       console.warn("[WP] Fetch error:", err.message);
     }
@@ -167,23 +174,50 @@ function imgUrl(field: any): string | undefined {
 // ─── Homepage Query ──────────────────────────────────────────────────────────
 
 export type ChromeMenuItem = {
+  id?: number;
+  parentId?: number;
   label: string;
   path: string;
+  object?: string;
+  type?: string;
+  category?: string;
+  parentSection?: string;
+  description?: string;
+  exploreText?: string;
+  icon?: string;
+  iconUrl?: string;
   children?: ChromeMenuItem[];
+};
+
+export type DropdownItem = {
+  name: string;
+  path: string;
+  description?: string;
+  exploreText?: string;
+  icon?: string;
+  iconUrl?: string;
+};
+
+export type DropdownSection = {
+  title: string;
+  path?: string;
+  description?: string;
+  icon?: string;
+  iconUrl?: string;
+  items: DropdownItem[];
 };
 
 export type HeaderNavItem = {
   label: string;
   path: string;
-  dropdown?: {
-    title: string;
-    items: { name: string; path: string }[];
-  }[];
+  dropdown?: DropdownSection[];
 };
 
 export type TopNavChromeData = {
   backgroundColor?: string;
   textColor?: string;
+  textHoverColor?: string;
+  hoverColor?: string;
   phones?: { text?: string; url?: string }[];
   emails?: { text?: string; url?: string }[];
   socials?: { id?: number; icon?: string; url?: string }[];
@@ -200,7 +234,7 @@ export type HeaderChromeData = {
     buttonText?: string;
     buttonUrl?: string;
   };
-  megaBottomLinks?: { name: string; path: string }[];
+  megaBottomLinks?: { name: string; path: string; icon?: string; iconUrl?: string }[];
   megaBottomTagline?: string;
   mobileCta?: { label?: string; url?: string };
   mobileFooter?: { left?: string; right?: string };
@@ -217,12 +251,12 @@ export type FooterChromeData = {
     about?: string;
   };
   menus?: {
-    services?: { name: string; path: string }[];
-    industries?: { name: string; path: string }[];
-    resources?: { name: string; path: string }[];
-    company?: { name: string; path: string }[];
-    caseStudies?: { name: string; path: string }[];
-    legal?: { name: string; path: string }[];
+    services?: { name: string; path: string; icon?: string; iconUrl?: string }[];
+    industries?: { name: string; path: string; icon?: string; iconUrl?: string }[];
+    resources?: { name: string; path: string; icon?: string; iconUrl?: string }[];
+    company?: { name: string; path: string; icon?: string; iconUrl?: string }[];
+    caseStudies?: { name: string; path: string; icon?: string; iconUrl?: string }[];
+    legal?: { name: string; path: string; icon?: string; iconUrl?: string }[];
   };
   offices?: {
     title?: string;
@@ -260,56 +294,238 @@ export type SiteChromeData = {
   footer: FooterChromeData;
 };
 
-function applyParentSlug(parentPath: string | undefined, childPath: string | undefined): string {
-  const p = parentPath || "#";
-  let c = childPath || "#";
-  if (c === "#" || c.startsWith("http") || p === "#" || p === "/") return c;
+export function normalizeMenuPath(rawPath: string | undefined): string {
+  if (!rawPath || rawPath === "#" || rawPath === "") return "#";
+  if (
+    rawPath.startsWith("http://") ||
+    rawPath.startsWith("https://") ||
+    rawPath.startsWith("mailto:") ||
+    rawPath.startsWith("tel:")
+  ) {
+    if (WORDPRESS_BASE_URL && rawPath.startsWith(WORDPRESS_BASE_URL)) {
+      rawPath = rawPath.slice(WORDPRESS_BASE_URL.length);
+    } else {
+      return rawPath;
+    }
+  }
 
-  // Remove the default CPT slugs if they exist so we can cleanly append to the parent
-  // WordPress sometimes prefixes CPT slugs with /blog/ — handle both patterns
-  c = c.replace(
-    /^\/(blog\/)?(hutech_service|case_study|hutech_event|hutech_news|hutech_career|hutech_press_release|hutech_document)\//,
-    "/"
-  );
+  let p = rawPath.trim();
+
+  // Strip duplicate parent path chaining (e.g. /industries/services/... or /services/industries/...)
+  p = p
+    .replace(/^\/industries\/services\//i, "/industries/")
+    .replace(/^\/services\/industries\//i, "/services/");
+
+  // Rewrite WP CPT slugs to Next.js routes
+  p = p
+    .replace(/^\/(?:blog\/)?(?:hutech_service|service)\//i, "/services/")
+    .replace(/^\/(?:blog\/)?(?:hutech_industry|industry|industries)\//i, "/industries/")
+    .replace(/^\/(?:blog\/)?(?:case_study|case-study|case-studies)\//i, "/resources/case-studies/")
+    .replace(/^\/(?:blog\/)?(?:hutech_event|event|events)\//i, "/resources/events/")
+    .replace(/^\/(?:blog\/)?(?:hutech_news|news)\//i, "/company/news/")
+    .replace(/^\/(?:blog\/)?(?:hutech_career|career|careers)\//i, "/careers/")
+    .replace(/^\/(?:blog\/)?(?:hutech_press_release|press_release|press-release)\//i, "/company/press-release/")
+    .replace(/^\/(?:blog\/)?(?:hutech_document|hutech-document|hutech-documents|documents)\//i, "/resources/hutech-documents/");
+
+  // Normalize slashes
+  if (!p.startsWith("/")) p = `/${p}`;
+  if (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1);
+
+  // Clean again after slashes normalized
+  p = p
+    .replace(/^\/industries\/services\//i, "/industries/")
+    .replace(/^\/services\/industries\//i, "/services/");
+
+  // Map known routes
+  if (p === "/home") return "/";
+  if (p === "/services" || p.startsWith("/services/")) return p;
+  if (p === "/industries" || p.startsWith("/industries/")) return p;
+  if (p === "/events" || p.startsWith("/events/")) return p.replace(/^\/events/, "/resources/events");
+  if (p === "/case-studies" || p.startsWith("/case-studies/")) return p.replace(/^\/case-studies/, "/resources/case-studies");
+  if (p === "/blogs" || p.startsWith("/blogs/")) return p.replace(/^\/blogs/, "/resources/blogs");
+  if (p === "/hutech-documents" || p.startsWith("/hutech-documents/")) return p.replace(/^\/hutech-documents/, "/resources/hutech-documents");
+  if (p === "/leadership") return "/company/leadership";
+  if (p === "/vision-mission-values") return "/company/vision-mission-values";
+  if (p === "/partnership") return "/company/partnership";
+  if (p === "/life-at-hutech") return "/company/life-at-hutech";
+  if (p === "/awards") return "/company/awards";
+  if (p === "/press-release" || p.startsWith("/press-release/")) return p.replace(/^\/press-release/, "/company/press-release");
+  if (p === "/news" || p.startsWith("/news/")) return p.replace(/^\/news/, "/company/news");
+
+  return p;
+}
+
+function applyParentSlug(parentPath: string | undefined, childPath: string | undefined): string {
+  let normChild = normalizeMenuPath(childPath);
+  if (normChild === "#" || normChild.startsWith("http") || normChild === "/") return normChild;
+
+  // Clean any cross-section prefixes if inside a specific parent section
+  if (parentPath === "/industries") {
+    normChild = normChild
+      .replace(/^\/services\//i, "/industries/")
+      .replace(/^\/industries\/services\//i, "/industries/");
+  } else if (parentPath === "/services") {
+    normChild = normChild
+      .replace(/^\/industries\//i, "/services/")
+      .replace(/^\/services\/industries\//i, "/services/");
+  }
+
+  const topSections = ["/services", "/resources", "/company", "/about", "/careers", "/contact", "/industries", "/products"];
+  if (topSections.some((s) => normChild === s || normChild.startsWith(`${s}/`))) {
+    return normChild;
+  }
+
+  const p = parentPath || "#";
+  if (p === "#" || p === "/") return normChild;
 
   const cleanP = p.replace(/\/$/, "");
-  if (!c.startsWith(cleanP + "/") && c !== cleanP) {
-    const cleanC = c.startsWith("/") ? c : `/${c}`;
-    c = `${cleanP}${cleanC}`;
+  if (!normChild.startsWith(cleanP + "/") && normChild !== cleanP) {
+    return `${cleanP}${normChild.startsWith("/") ? normChild : `/${normChild}`}`;
   }
-  return c;
+  return normChild;
 }
 
 function flattenMenuItems(
   items?: ChromeMenuItem[],
   parentPath?: string
-): { name: string; path: string }[] {
-  return (items || []).map((item) => ({
-    name: item.label,
-    path: parentPath ? applyParentSlug(parentPath, item.path) : item.path || "#",
-  }));
+): DropdownItem[] {
+  return (items || []).map((item) => {
+    let effectiveParent = parentPath;
+    const obj = item.object || "";
+    const cat = (item.category || item.parentSection || "").toLowerCase();
+
+    // Determine parent route dynamically:
+    if (cat === "industries" || cat === "industry" || cat.includes("industr")) {
+      effectiveParent = "/industries";
+    } else if (parentPath === "/industries" || parentPath?.startsWith("/industries")) {
+      effectiveParent = "/industries";
+    } else if (cat === "services" || cat === "service" || cat.includes("service")) {
+      effectiveParent = "/services";
+    } else if (parentPath === "/services" || parentPath?.startsWith("/services")) {
+      effectiveParent = "/services";
+    } else if (obj === "industry" || obj === "industries" || obj === "hutech_industry") {
+      effectiveParent = "/industries";
+    } else if (obj === "service" || obj === "hutech_service") {
+      if (!effectiveParent) {
+        effectiveParent = "/services";
+      }
+    }
+
+    let finalPath = effectiveParent ? applyParentSlug(effectiveParent, item.path) : normalizeMenuPath(item.path);
+
+    // Prevent cross-prefix pollution
+    if (effectiveParent === "/industries") {
+      finalPath = finalPath
+        .replace(/^\/industries\/services\//i, "/industries/")
+        .replace(/^\/services\//i, "/industries/");
+    } else if (effectiveParent === "/services") {
+      finalPath = finalPath
+        .replace(/^\/services\/industries\//i, "/services/")
+        .replace(/^\/industries\//i, "/services/");
+    }
+
+    return {
+      name: item.label,
+      path: finalPath,
+      description: item.description,
+      exploreText: item.exploreText,
+      icon: item.icon || item.iconUrl || "",
+      iconUrl: item.iconUrl || item.icon || "",
+    };
+  });
 }
 
 function transformPrimaryMenu(items?: ChromeMenuItem[]): HeaderNavItem[] {
   return (items || []).map((item) => {
-    // Infer a parent path if the top-level item uses '#' or '/'
-    const parentPath =
-      item.path && item.path !== "#" && item.path !== "/"
-        ? item.path
-        : `/${item.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+    const isServicesOrWhatWeDo =
+      item.label.toLowerCase().includes("service") ||
+      item.label.toLowerCase().includes("what we do");
+
+    const isIndustries =
+      item.label.toLowerCase().includes("industry") ||
+      item.label.toLowerCase().includes("industries");
+
+    const parentPath = isServicesOrWhatWeDo
+      ? "/services"
+      : isIndustries
+        ? "/industries"
+        : item.path && item.path !== "#" && item.path !== "/"
+          ? normalizeMenuPath(item.path)
+          : `/${item.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 
     const dropdown = item.children?.length
-      ? item.children.map((section) => ({
+      ? item.children.map((section, sectionIdx) => {
+        const sectionPath = normalizeMenuPath(section.path);
+        const isSectionServices =
+          isServicesOrWhatWeDo &&
+          (sectionIdx === 0 || section.label.toLowerCase().includes("service"));
+
+        const isSectionIndustries =
+          isIndustries || section.label.toLowerCase().includes("industr");
+
+        const effectiveParent = isSectionIndustries
+          ? "/industries"
+          : isSectionServices
+            ? "/services"
+            : parentPath;
+
+        const resolveItemPath = (rawPath?: string) => {
+          const norm = normalizeMenuPath(rawPath);
+          if (norm === "#" || norm === "/" || norm.startsWith("http")) return norm;
+          let result = applyParentSlug(effectiveParent, norm);
+          if (effectiveParent === "/industries") {
+            result = result
+              .replace(/^\/industries\/services\//i, "/industries/")
+              .replace(/^\/services\//i, "/industries/");
+          } else if (effectiveParent === "/services") {
+            result = result
+              .replace(/^\/services\/industries\//i, "/services/")
+              .replace(/^\/industries\//i, "/services/");
+          }
+          return result;
+        };
+
+        return {
           title: section.label,
+          path:
+            sectionPath === "#" && isServicesOrWhatWeDo && sectionIdx === 0
+              ? "/services"
+              : sectionPath === "#" && isSectionIndustries
+                ? "/industries"
+                : resolveItemPath(section.path),
+          description: (section as any).description,
+          icon: (section as any).icon || (section as any).iconUrl || "",
+          iconUrl: (section as any).iconUrl || (section as any).icon || "",
           items: section.children?.length
-            ? flattenMenuItems(section.children, parentPath)
-            : [{ name: section.label, path: applyParentSlug(parentPath, section.path) }],
-        }))
+            ? flattenMenuItems(section.children, effectiveParent)
+            : [
+              {
+                name: section.label,
+                path:
+                  sectionPath === "#" && isServicesOrWhatWeDo && sectionIdx === 0
+                    ? "/services"
+                    : sectionPath === "#" && isSectionIndustries
+                      ? "/industries"
+                      : resolveItemPath(section.path),
+                description: (section as any).description,
+                exploreText: (section as any).exploreText,
+                icon: (section as any).icon || (section as any).iconUrl || "",
+                iconUrl: (section as any).iconUrl || (section as any).icon || "",
+              },
+            ],
+        };
+      })
       : undefined;
 
     return {
       label: item.label,
-      path: item.path || "#",
+      path: isServicesOrWhatWeDo
+        ? "/services"
+        : isIndustries
+          ? "/industries"
+          : item.path
+            ? normalizeMenuPath(item.path)
+            : "#",
       dropdown,
     };
   });
@@ -932,10 +1148,6 @@ const BLOGS_FOR_HOME_QUERY = `
         title
         date
         slug
-        postFields {
-          authorName
-          authorRole
-        }
         featuredImage { node { sourceUrl } }
       }
     }
@@ -949,10 +1161,6 @@ const BLOGS_BY_CATEGORY_FOR_HOME_QUERY = `
         title
         date
         slug
-        postFields {
-          authorName
-          authorRole
-        }
         featuredImage { node { sourceUrl } }
       }
     }
@@ -962,7 +1170,13 @@ const BLOGS_BY_CATEGORY_FOR_HOME_QUERY = `
 export async function getHomePage(uri: string = "/"): Promise<HomepageData | null> {
   try {
     const queryUri = uri === "/" ? "home" : uri;
-    const raw = await fetchGraphQL(HOMEPAGE_QUERY, { uri: queryUri });
+    let raw = await fetchGraphQL(HOMEPAGE_QUERY, { uri: queryUri });
+    if (!raw?.data?.pageBy && uri === "/") {
+      raw = await fetchGraphQL(HOMEPAGE_QUERY, { uri: "/" });
+    }
+    if (!raw?.data?.pageBy && uri === "/") {
+      raw = await fetchGraphQL(HOMEPAGE_QUERY, { uri: "/home/" });
+    }
     if (raw?.errors || !raw?.data?.pageBy) {
       console.warn("[WP] Could not fetch homepage data. Using static fallback.");
       return null;
@@ -973,44 +1187,34 @@ export async function getHomePage(uri: string = "/"): Promise<HomepageData | nul
     const ss = acf.successStories || {};
     const wn = acf.whatsNew || {};
 
-    // ── Expertise / Industries ──────────────────────────────────────────────
+    // ── Fetch dynamic services, testimonials, and blogs in parallel ──────────
     const serviceCategory = exp.category?.nodes?.[0]?.slug || "";
     const servicesLimit = exp.postsCount ? Math.max(1, parseInt(exp.postsCount, 10)) : 100;
-
-    let dynamicServices: any[] = [];
-    if (serviceCategory) {
-      const svcRaw = await fetchGraphQL(SERVICES_BY_CATEGORY_QUERY, {
-        categorySlug: [serviceCategory],
-        limit: servicesLimit,
-      });
-      dynamicServices = svcRaw?.data?.serviceCategories?.nodes?.[0]?.hutechServices?.nodes || [];
-    } else {
-      const svcRaw = await fetchGraphQL(ALL_SERVICES_QUERY, { limit: servicesLimit });
-      dynamicServices = svcRaw?.data?.hutechServices?.nodes || [];
-    }
-
-    // ── Testimonials / Success Stories ──────────────────────────────────────
     const testimonialsLimit = ss.postsCount ? Math.max(1, parseInt(ss.postsCount, 10)) : 100;
-
-    let dynamicTestimonials: any[] = [];
-    const tRaw = await fetchGraphQL(TESTIMONIALS_FOR_HOME_QUERY, { limit: testimonialsLimit });
-    dynamicTestimonials = tRaw?.data?.hutechTestimonials?.nodes || [];
-
-    // ── Blog Posts / What's New ─────────────────────────────────────────────
     const blogCategory = wn.category?.nodes?.[0]?.slug || "";
     const blogsLimit = wn.postsCount ? Math.max(1, parseInt(wn.postsCount, 10)) : 100;
 
-    let dynamicBlogs: any[] = [];
-    if (blogCategory) {
-      const bRaw = await fetchGraphQL(BLOGS_BY_CATEGORY_FOR_HOME_QUERY, {
-        categoryName: blogCategory,
-        limit: blogsLimit,
-      });
-      dynamicBlogs = bRaw?.data?.posts?.nodes || [];
-    } else {
-      const bRaw = await fetchGraphQL(BLOGS_FOR_HOME_QUERY, { limit: blogsLimit });
-      dynamicBlogs = bRaw?.data?.posts?.nodes || [];
-    }
+    const [svcRaw, tRaw, bRaw] = await Promise.all([
+      serviceCategory
+        ? fetchGraphQL(SERVICES_BY_CATEGORY_QUERY, {
+            categorySlug: [serviceCategory],
+            limit: servicesLimit,
+          })
+        : fetchGraphQL(ALL_SERVICES_QUERY, { limit: servicesLimit }),
+      fetchGraphQL(TESTIMONIALS_FOR_HOME_QUERY, { limit: testimonialsLimit }),
+      blogCategory
+        ? fetchGraphQL(BLOGS_BY_CATEGORY_FOR_HOME_QUERY, {
+            categoryName: blogCategory,
+            limit: blogsLimit,
+          })
+        : fetchGraphQL(BLOGS_FOR_HOME_QUERY, { limit: blogsLimit }),
+    ]);
+
+    const dynamicServices: any[] = serviceCategory
+      ? svcRaw?.data?.serviceCategories?.nodes?.[0]?.hutechServices?.nodes || []
+      : svcRaw?.data?.hutechServices?.nodes || [];
+    const dynamicTestimonials: any[] = tRaw?.data?.hutechTestimonials?.nodes || [];
+    const dynamicBlogs: any[] = bRaw?.data?.posts?.nodes || [];
 
     return transformHomePage(raw, dynamicServices, dynamicTestimonials, dynamicBlogs);
   } catch (err) {
@@ -1091,10 +1295,6 @@ const BLOGS_QUERY = `
         slug
         title
         date
-        postFields {
-          authorName
-          authorRole
-        }
         excerpt(format: RENDERED)
         featuredImage {
           node {
@@ -1128,10 +1328,6 @@ const BLOG_BY_SLUG_QUERY = `
       slug
       title
       date
-      postFields {
-        authorName
-        authorRole
-      }
       content(format: RENDERED)
       excerpt(format: RENDERED)
       featuredImage {
@@ -4018,10 +4214,6 @@ const BLOGS_BY_CATEGORY_QUERY = `
         slug
         title
         date
-        postFields {
-          authorName
-          authorRole
-        }
         excerpt(format: RENDERED)
         featuredImage {
           node {
@@ -4208,12 +4400,28 @@ const ALL_SERVICES_WITH_CATEGORIES_QUERY = `
         slug
         featuredImage { node { sourceUrl } }
         serviceFields {
+          heroTagline
           heroDescription
+          heroBgImage { node { sourceUrl } }
+          introImage { node { sourceUrl } }
+          stat1Value
+          stat1Label
+          stat2Value
+          stat2Label
+          service1Title
+          service2Title
+          service3Title
         }
         serviceCategories {
           nodes {
             name
             slug
+            parent {
+              node {
+                name
+                slug
+              }
+            }
           }
         }
         serviceSubCategories {
@@ -4227,25 +4435,25 @@ const ALL_SERVICES_WITH_CATEGORIES_QUERY = `
   }
 `;
 
+export interface ServiceListItem {
+  title: string;
+  href: string;
+  iconUrl: string;
+  bannerUrl: string;
+  tagline?: string;
+  desc: string;
+  slug: string;
+  highlights?: string[];
+  stats?: { value: string; label: string }[];
+}
+
 export interface ServiceCategoryGroup {
   category: string;
   subcategories?: {
     name: string;
-    items: {
-      title: string;
-      href: string;
-      iconUrl: string;
-      desc: string;
-      slug: string;
-    }[];
+    items: ServiceListItem[];
   }[];
-  items?: {
-    title: string;
-    href: string;
-    iconUrl: string;
-    desc: string;
-    slug: string;
-  }[];
+  items?: ServiceListItem[];
 }
 
 export interface ServicePageData {
@@ -4276,10 +4484,31 @@ export async function getServicePageData(): Promise<ServicePageData | null> {
   }
 }
 
+function matchesServiceTaxonomyCategory(cat: any, targets: string[]): boolean {
+  const slug = (cat?.slug || "").toLowerCase().trim();
+  const name = (cat?.name || "").toLowerCase().trim();
+  const parentSlug = (cat?.parent?.node?.slug || "").toLowerCase().trim();
+  const parentName = (cat?.parent?.node?.name || "").toLowerCase().trim();
+  return (
+    targets.includes(slug) ||
+    targets.includes(name) ||
+    targets.includes(parentSlug) ||
+    targets.includes(parentName)
+  );
+}
+
 export async function getServiceCategoriesWithServices(): Promise<ServiceCategoryGroup[]> {
   try {
     const raw = await fetchGraphQL(ALL_SERVICES_WITH_CATEGORIES_QUERY);
-    const nodes = raw?.data?.hutechServices?.nodes || [];
+    const allNodes = raw?.data?.hutechServices?.nodes || [];
+
+    // Filter to only include items in the "services" / "service" category
+    const nodes = allNodes.filter((svc: any) => {
+      const catNodes = svc.serviceCategories?.nodes || [];
+      return catNodes.some((cat: any) =>
+        matchesServiceTaxonomyCategory(cat, ["services", "service"])
+      );
+    });
 
     // Grouping structure: Map<CategoryName, Map<SubcategoryName, items[]>>
     const groupMap = new Map<string, Map<string, any[]>>();
@@ -4287,8 +4516,12 @@ export async function getServiceCategoriesWithServices(): Promise<ServiceCategor
     nodes.forEach((svc: any) => {
       const catNodes = svc.serviceCategories?.nodes || [];
       const subCatNodes = svc.serviceSubCategories?.nodes || [];
+      const matchedServiceCats = catNodes.filter((cat: any) =>
+        matchesServiceTaxonomyCategory(cat, ["services", "service"])
+      );
 
-      const catName = catNodes.length > 0 ? catNodes[0].name : "General Services";
+      const catName =
+        matchedServiceCats.length > 0 ? matchedServiceCats[0].name : "Services";
       const subCatName = subCatNodes.length > 0 ? subCatNodes[0].name : ""; // Empty string for no subcategory
 
       if (!groupMap.has(catName)) {
@@ -4300,12 +4533,41 @@ export async function getServiceCategoriesWithServices(): Promise<ServiceCategor
         subMap.set(subCatName, []);
       }
 
+      const sf = svc.serviceFields || {};
+      const stats: { value: string; label: string }[] = [];
+      if (sf.stat1Value || sf.stat1Label) {
+        stats.push({
+          value: String(sf.stat1Value || "").replace(/%+/g, "%").trim(),
+          label: String(sf.stat1Label || "").trim(),
+        });
+      }
+      if (sf.stat2Value || sf.stat2Label) {
+        stats.push({
+          value: String(sf.stat2Value || "").replace(/%+/g, "%").trim(),
+          label: String(sf.stat2Label || "").trim(),
+        });
+      }
+
+      const highlights = [sf.service1Title, sf.service2Title, sf.service3Title]
+        .map((s: any) => (typeof s === "string" ? s.trim() : ""))
+        .filter(Boolean);
+
+      const bannerUrl =
+        imgUrl(sf.heroBgImage) ||
+        imgUrl(svc.featuredImage) ||
+        imgUrl(sf.introImage) ||
+        "";
+
       subMap.get(subCatName)!.push({
         title: svc.title,
         slug: svc.slug,
         href: `/services/${svc.slug}`,
         iconUrl: imgUrl(svc.featuredImage) || "",
-        desc: svc.serviceFields?.heroDescription || "",
+        bannerUrl,
+        tagline: typeof sf.heroTagline === "string" ? sf.heroTagline.trim() : "",
+        desc: sf.heroDescription || "",
+        highlights,
+        stats,
       });
     });
 
@@ -4368,6 +4630,8 @@ const ALL_INDUSTRIES_QUERY = `
         excerpt
         serviceFields {
           heroDescription
+          heroBgImage { node { sourceUrl } }
+          introImage { node { sourceUrl } }
           stat1Value
           stat1Label
           stat2Value
@@ -4380,7 +4644,14 @@ const ALL_INDUSTRIES_QUERY = `
         }
         serviceCategories {
           nodes {
+            name
             slug
+            parent {
+              node {
+                name
+                slug
+              }
+            }
           }
         }
       }
@@ -4437,10 +4708,12 @@ export async function getIndustriesList(): Promise<IndustryItem[]> {
     const raw = await fetchGraphQL(ALL_INDUSTRIES_QUERY);
     const allNodes = raw?.data?.hutechServices?.nodes || [];
 
-    // Filter to only include items in the "industries" category
+    // Filter to only include items in the "industries" / "industry" category
     const nodes = allNodes.filter((item: any) => {
       const cats = item.serviceCategories?.nodes || [];
-      return cats.some((cat: any) => cat.slug === "industries" || cat.slug === "industry");
+      return cats.some((cat: any) =>
+        matchesServiceTaxonomyCategory(cat, ["industries", "industry"])
+      );
     });
 
     return nodes.map((item: any) => {
@@ -4462,7 +4735,7 @@ export async function getIndustriesList(): Promise<IndustryItem[]> {
         title: item.title,
         slug: item.slug,
         href: `/industries/${item.slug}`,
-        imageUrl: imgUrl(item.featuredImage) || "",
+        imageUrl: imgUrl(sf.heroBgImage) || imgUrl(item.featuredImage) || imgUrl(sf.introImage) || "",
         desc: sf.heroDescription || item.excerpt || "",
         stats,
         topSolutions,
@@ -4732,7 +5005,14 @@ const SITEMAP_GRAPHQL_QUERY = `
         slug
         serviceCategories {
           nodes {
+            name
             slug
+            parent {
+              node {
+                name
+                slug
+              }
+            }
           }
         }
       }
@@ -4935,4 +5215,1497 @@ export async function getSitemapData(
     console.warn("[WP] getSitemapData failed:", err);
     return [];
   }
+}
+
+export function transformProductNode(node: any, defaultData?: ModernProductData): ModernProductData {
+  const f = node.productFields || node.acf || {};
+  const base = defaultData || PRODUCT_1_DATA;
+
+  const parsePills = (pillsStr?: string, defaultPills: string[] = []): string[] => {
+    if (!pillsStr || typeof pillsStr !== "string" || !pillsStr.trim()) return defaultPills;
+    return pillsStr.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+  };
+
+  const getMediaUrl = (field: any): string | undefined => {
+    if (!field) return undefined;
+    if (typeof field === "string") return field;
+    if (field.node?.sourceUrl) return field.node.sourceUrl;
+    if (field.url) return field.url;
+    return undefined;
+  };
+
+  return {
+    hero: {
+      badge: f.heroBadge || base.hero.badge,
+      title: f.heroTitle || f.heroHeadline || base.hero.title,
+      titleLine1: f.heroTitleLine1 || base.hero.titleLine1,
+      titleLine2: f.heroTitleLine2 || base.hero.titleLine2,
+      titleItalic: f.heroTitleItalic || base.hero.titleItalic,
+      description: f.heroDescription || base.hero.description,
+      primaryCtaText: f.heroBtn1Text || base.hero.primaryCtaText,
+      primaryCtaUrl: f.heroBtn1Url || base.hero.primaryCtaUrl,
+      secondaryCtaText: f.heroBtn2Text || base.hero.secondaryCtaText,
+      demoVideoUrl: f.heroDemoVideoUrl || base.hero.demoVideoUrl,
+      demoVideoEmbed: f.heroDemoVideoEmbed || base.hero.demoVideoEmbed,
+      image: getMediaUrl(f.heroImage) || base.hero.image,
+      ratingScore: f.heroRatingScore || base.hero.ratingScore,
+      ratingText: f.heroRatingText || base.hero.ratingText,
+      dashboard: {
+        velocity: f.heroDashVelocity || base.hero.dashboard?.velocity || "94.8%",
+        velocityDelta: f.heroDashVelocityDelta || base.hero.dashboard?.velocityDelta || "+12.4%",
+        activeTasks: f.heroDashActiveTasks || base.hero.dashboard?.activeTasks || "1,284",
+        activeTasksDelta: f.heroDashActiveTasksDelta || base.hero.dashboard?.activeTasksDelta || "+8.1%",
+        timeSavedWeekly: f.heroDashTimeSavedWeekly || base.hero.dashboard?.timeSavedWeekly || "Time saved this week: 128 hours",
+        activeTaskTitle: f.heroDashActiveTaskTitle || base.hero.dashboard?.activeTaskTitle || "Automated lead scoring",
+        activeTaskSubtitle: f.heroDashActiveTaskSubtitle || base.hero.dashboard?.activeTaskSubtitle || "Qualify inbound leads",
+      },
+    },
+    overview: {
+      sectionTag: f.overviewSectionTag || base.overview.sectionTag,
+      sectionTitle: f.overviewSectionTitle || base.overview.sectionTitle,
+      headline: f.overviewHeadline || f.overviewTitle || base.overview.headline,
+      headlineLine1: f.overviewHeadlineLine1 || base.overview.headlineLine1,
+      headlineItalic: f.overviewHeadlineItalic || base.overview.headlineItalic,
+      description: f.overviewDescription || base.overview.description,
+      stat1Value: f.overviewStat1Value || base.overview.stat1Value,
+      stat1Label: f.overviewStat1Label || base.overview.stat1Label,
+      stat2Value: f.overviewStat2Value || base.overview.stat2Value,
+      stat2Label: f.overviewStat2Label || base.overview.stat2Label,
+      image: getMediaUrl(f.overviewImage) || base.overview.image,
+    },
+    features: {
+      sectionTag: f.featuresSectionTag || base.features.sectionTag,
+      sectionTitle: f.featuresSectionTitle || base.features.sectionTitle,
+      headline: f.featuresHeadline || f.featuresTitle || base.features.headline,
+      headlinePrefix: f.featuresHeadlinePrefix || base.features.headlinePrefix,
+      headlineItalic: f.featuresHeadlineItalic || base.features.headlineItalic,
+      description: f.featuresDescription || base.features.description,
+      cards: [1, 2, 3, 4].map((num, i) => {
+        const fallback = base.features.cards[i] || {
+          number: `0${num}`,
+          title: `Feature ${num}`,
+          description: "",
+          iconType: "concentric" as const,
+        };
+        return {
+          number: f[`feature${num}Number`] || fallback.number,
+          title: f[`feature${num}Title`] || fallback.title,
+          description: f[`feature${num}Description`] || fallback.description,
+          iconType: (f[`feature${num}IconType`] as any) || fallback.iconType || "concentric",
+          iconImage: getMediaUrl(f[`feature${num}IconImage`]) || fallback.iconImage,
+        };
+      }),
+    },
+    benefits: {
+      sectionTag: f.benefitsSectionTag || base.benefits.sectionTag,
+      sectionTitle: f.benefitsSectionTitle || base.benefits.sectionTitle,
+      headline: f.benefitsHeadline || f.benefitsTitle || base.benefits.headline,
+      headlineLine1: f.benefitsHeadlineLine1 || base.benefits.headlineLine1,
+      headlineItalic: f.benefitsHeadlineItalic || base.benefits.headlineItalic,
+      description: f.benefitsDescription || base.benefits.description,
+      donutStat: f.benefitsDonutStat || base.benefits.donutStat,
+      donutLabel: f.benefitsDonutLabel || base.benefits.donutLabel,
+      card1Title: f.benefitsCard1Title || base.benefits.card1Title,
+      card1Description: f.benefitsCard1Description || base.benefits.card1Description,
+      card2Title: f.benefitsCard2Title || base.benefits.card2Title,
+      card2Description: f.benefitsCard2Description || base.benefits.card2Description,
+      card2Stat: f.benefitsCard2Stat || base.benefits.card2Stat,
+      card2StatLabel: f.benefitsCard2StatLabel || base.benefits.card2StatLabel,
+      card3Title: f.benefitsCard3Title || base.benefits.card3Title,
+      card3Description: f.benefitsCard3Description || base.benefits.card3Description,
+    },
+    howItWorks: {
+      sectionTag: f.howSectionTag || base.howItWorks.sectionTag,
+      sectionTitle: f.howSectionTitle || base.howItWorks.sectionTitle,
+      headline: f.howHeadline || f.howItWorksHeadline || base.howItWorks.headline,
+      headlinePrefix: f.howHeadlinePrefix || base.howItWorks.headlinePrefix,
+      headlineItalic: f.howHeadlineItalic || base.howItWorks.headlineItalic,
+      description: f.howDescription || base.howItWorks.description,
+      steps: [1, 2, 3].map((num, i) => {
+        const fallback = base.howItWorks.steps[i] || {
+          number: `0${num}`,
+          title: `Step ${num}`,
+          description: "",
+          activeStep: num as 1 | 2 | 3,
+        };
+        return {
+          number: f[`howStep${num}Number`] || fallback.number,
+          title: f[`howStep${num}Title`] || fallback.title,
+          description: f[`howStep${num}Description`] || fallback.description,
+          activeStep: (num as 1 | 2 | 3),
+        };
+      }),
+    },
+    useCases: {
+      sectionTag: f.useCasesSectionTag || base.useCases.sectionTag,
+      sectionTitle: f.useCasesSectionTitle || base.useCases.sectionTitle,
+      headline: f.useCasesHeadline || f.useCasesTitle || base.useCases.headline,
+      headlinePrefix: f.useCasesHeadlinePrefix || base.useCases.headlinePrefix,
+      headlineItalic: f.useCasesHeadlineItalic || base.useCases.headlineItalic,
+      cards: [1, 2, 3].map((num, i) => {
+        const fallback = base.useCases.cards[i] || {
+          number: `0${num}`,
+          title: `Use Case ${num}`,
+          description: "",
+          pills: [],
+        };
+        return {
+          number: f[`useCase${num}Number`] || fallback.number,
+          title: f[`useCase${num}Title`] || fallback.title,
+          description: f[`useCase${num}Description`] || fallback.description,
+          pills: parsePills(f[`useCase${num}Pills`], fallback.pills),
+        };
+      }),
+    },
+    industries: {
+      sectionTag: f.industriesSectionTag || base.industries.sectionTag,
+      sectionTitle: f.industriesSectionTitle || base.industries.sectionTitle,
+      headline: f.industriesHeadline || f.industriesTitle || base.industries.headline,
+      headlinePrefix: f.industriesHeadlinePrefix || base.industries.headlinePrefix,
+      headlineItalic: f.industriesHeadlineItalic || base.industries.headlineItalic,
+      description: f.industriesDescription || base.industries.description,
+      items: [1, 2, 3, 4, 5].map((num, i) => {
+        const fallback = base.industries.items[i] || {
+          number: `0${num}`,
+          name: `Industry ${num}`,
+          tagline: "",
+          description: "",
+        };
+        return {
+          number: f[`industry${num}Number`] || fallback.number,
+          name: f[`industry${num}Name`] || fallback.name,
+          tagline: f[`industry${num}Tagline`] || fallback.tagline,
+          description: f[`industry${num}Description`] || fallback.description,
+        };
+      }),
+    },
+    technicalSpecs: {
+      sectionTag: f.specsSectionTag || base.technicalSpecs.sectionTag,
+      sectionTitle: f.specsSectionTitle || base.technicalSpecs.sectionTitle,
+      headline: f.specsHeadline || f.technicalSpecsHeadline || base.technicalSpecs.headline,
+      headlinePrefix: f.specsHeadlinePrefix || base.technicalSpecs.headlinePrefix,
+      headlineItalic: f.specsHeadlineItalic || base.technicalSpecs.headlineItalic,
+      specs: [1, 2, 3, 4, 5].map((num, i) => {
+        const fallback = base.technicalSpecs.specs[i] || {
+          number: `0${num}`,
+          category: `Category ${num}`,
+          details: "",
+          metric: "",
+        };
+        return {
+          number: f[`spec${num}Number`] || fallback.number,
+          category: f[`spec${num}Category`] || fallback.category,
+          details: f[`spec${num}Details`] || fallback.details,
+          metric: f[`spec${num}Metric`] || fallback.metric,
+        };
+      }),
+    },
+    integrations: {
+      sectionTag: f.integrationsSectionTag || base.integrations.sectionTag,
+      sectionTitle: f.integrationsSectionTitle || base.integrations.sectionTitle,
+      headline: f.integrationsHeadline || f.integrationsTitle || base.integrations.headline,
+      headlinePrefix: f.integrationsHeadlinePrefix || base.integrations.headlinePrefix,
+      headlineItalic: f.integrationsHeadlineItalic || base.integrations.headlineItalic,
+      description: f.integrationsDescription || base.integrations.description,
+      buttonText: f.integrationsButtonText || base.integrations.buttonText,
+      buttonUrl: f.integrationsButtonUrl || base.integrations.buttonUrl,
+      videoUrl: f.integrationsVideoUrl || base.integrations.videoUrl,
+      videoPoster: getMediaUrl(f.integrationsVideoPoster) || base.integrations.videoPoster,
+      videoTitle: f.integrationsVideoTitle || base.integrations.videoTitle,
+      videoSubtitle: f.integrationsVideoSubtitle || base.integrations.videoSubtitle,
+      videoEmbed: f.integrationsVideoEmbed || base.integrations.videoEmbed,
+    },
+    security: {
+      sectionTag: f.securitySectionTag || base.security.sectionTag,
+      sectionTitle: f.securitySectionTitle || base.security.sectionTitle,
+      headline: f.securityHeadline || f.securityTitle || base.security.headline,
+      headlinePrefix: f.securityHeadlinePrefix || base.security.headlinePrefix,
+      headlineItalic: f.securityHeadlineItalic || base.security.headlineItalic,
+      description: f.securityDescription || base.security.description,
+      pillars: [1, 2, 3].map((num, i) => {
+        const fallback = base.security.pillars[i] || {
+          number: `0${num}`,
+          title: `Pillar ${num}`,
+          description: "",
+        };
+        return {
+          number: f[`securityPillar${num}Number`] || fallback.number,
+          title: f[`securityPillar${num}Title`] || fallback.title,
+          description: f[`securityPillar${num}Description`] || fallback.description,
+        };
+      }),
+      badges: parsePills(f.securityBadges, base.security.badges),
+    },
+    faqs: {
+      sectionTag: f.faqsSectionTag || base.faqs.sectionTag,
+      sectionTitle: f.faqsSectionTitle || base.faqs.sectionTitle,
+      headline: f.faqsHeadline || f.faqsTitle || base.faqs.headline,
+      headlinePrefix: f.faqsHeadlinePrefix || base.faqs.headlinePrefix,
+      headlineItalic: f.faqsHeadlineItalic || base.faqs.headlineItalic,
+      description: f.faqsDescription || base.faqs.description,
+      contactText: f.faqsContactText || base.faqs.contactText,
+      contactUrl: f.faqsContactUrl || base.faqs.contactUrl,
+      items: [1, 2, 3, 4, 5, 6]
+        .map((num, i) => {
+          const q = f[`faq${num}Question`];
+          const a = f[`faq${num}Answer`];
+          if (q || a) {
+            return {
+              number: `0${num}`,
+              question: q || "",
+              answer: a || "",
+            };
+          }
+          return base.faqs.items[i] || null;
+        })
+        .filter(Boolean) as any,
+    },
+    ctaBanner: {
+      tag: f.ctaTag || base.ctaBanner.tag,
+      headline: f.ctaHeadline || f.ctaTitle || base.ctaBanner.headline,
+      headlineLine1: f.ctaHeadlineLine1 || base.ctaBanner.headlineLine1,
+      headlineLine2: f.ctaHeadlineLine2 || base.ctaBanner.headlineLine2,
+      headlineItalic: f.ctaHeadlineItalic || base.ctaBanner.headlineItalic,
+      description: f.ctaDescription || base.ctaBanner.description,
+      buttonText: f.ctaBtnText || base.ctaBanner.buttonText,
+      buttonUrl: f.ctaBtnUrl || base.ctaBanner.buttonUrl,
+      bgImage: getMediaUrl(f.ctaBgImage) || base.ctaBanner.bgImage,
+    },
+  };
+}
+
+
+export async function getPostTemplateBySlug(slug: string, uri?: string): Promise<{
+  template: string;
+  postType: string;
+  rawItem: any;
+}> {
+  const normSlug = (slug || (uri || "").split("/").filter(Boolean).pop() || "").toLowerCase().trim();
+  if (!normSlug) return { template: "", postType: "", rawItem: null };
+
+  const endpoint = process.env.NEXT_PUBLIC_WORDPRESS_API_URL || "http://localhost/hutech-website/graphql";
+  const restBase = endpoint.replace('/graphql', '');
+
+  const postTypes = [
+    "pages",
+    "hutech_service",
+    "hutech_product",
+    "hutech_industry",
+    "case_study",
+    "posts",
+    "hutech_event",
+    "hutech_news"
+  ];
+
+  for (const pt of postTypes) {
+    try {
+      const res = await fetch(`${restBase}/wp-json/wp/v2/${pt}?slug=${normSlug}&_embed`, {
+        next: { revalidate: 60 }
+      });
+      if (res.ok) {
+        const items = await res.json();
+        if (Array.isArray(items) && items.length > 0) {
+          const item = items[0];
+          let tpl = (
+            item.pageRoutingSettings?.nextjsTemplate ||
+            item.acf?.template ||
+            item.template ||
+            ""
+          ).toString().toLowerCase().trim();
+          if (Array.isArray(tpl)) tpl = tpl[0] || "";
+          return { template: tpl, postType: pt, rawItem: item };
+        }
+      }
+    } catch (e) { }
+  }
+
+  return { template: "", postType: "", rawItem: null };
+}
+
+export async function getProductBySlug(slug: string): Promise<ModernProductData | null> {
+  const normSlug = (slug || "").toLowerCase().trim();
+  const endpoint = process.env.NEXT_PUBLIC_WORDPRESS_API_URL || "http://localhost/hutech-website/graphql";
+  const restBase = endpoint.replace('/graphql', '');
+
+  const postTypes = ["hutech_product", "pages", "hutech_service", "hutech_industry", "posts"];
+  for (const pt of postTypes) {
+    try {
+      const res = await fetch(`${restBase}/wp-json/wp/v2/${pt}?slug=${normSlug}&_embed`, {
+        next: { revalidate: 60 }
+      });
+      if (res.ok) {
+        const items = await res.json();
+        if (Array.isArray(items) && items.length > 0) {
+          const item = items[0];
+          if (item.acf || item.productFields) {
+            return transformProductNode(item, PRODUCT_1_DATA);
+          }
+        }
+      }
+    } catch (err) { }
+  }
+
+  // Fallback to local default data for product-1
+  if (normSlug === "product-1" || normSlug === "lumacore") {
+    return PRODUCT_1_DATA;
+  }
+
+  // Check default product catalog
+  const defaultProd = getDefaultProduct(normSlug);
+  if (defaultProd) {
+    return mapProductToModernData(toProductAdapter(defaultProd), defaultProd.id);
+  }
+
+  return null;
+}
+
+export interface ProductPageData {
+  // Hero
+  label?: string;
+  heroBgImage?: string;
+  title?: string;
+  description?: string;
+  trustCheckmarks?: string[];
+  heroFormBadge?: string;
+  heroFormTitle?: string;
+  heroFormSubtitle?: string;
+  heroFormBtnText?: string;
+  heroFormNote?: string;
+
+  // Spotlight (derived dynamically from selected product post)
+  showSpotlight?: boolean;
+  spotlightEyebrow?: string;
+  spotlightBadge?: string;
+  flagshipProduct?: any;
+  flagshipProductId?: number | string;
+  flagshipSlug?: string;
+  flagshipTitle?: string;
+  spotlightSlug?: string;
+  spotlightCtaText?: string;
+  spotlightSlides?: Array<{
+    id?: string;
+    label: string;
+    tag: string;
+    title: string;
+    description: string;
+    metric: string;
+    path: string;
+    image: string;
+  }>;
+
+  // Catalog Settings
+  catalogEyebrow?: string;
+  catalogTitle?: string;
+  catalogSearchPlaceholder?: string;
+  catalogLoadMoreBtnText?: string;
+  catalogNoResultsTitle?: string;
+  catalogNoResultsDescription?: string;
+  catalogResetBtnText?: string;
+
+  // Category and posts count settings (matching Blog page pattern)
+  category?: string;
+  categorySlug?: string;
+  postsCount?: number;
+  productsCount?: number;
+
+  // Architecture Pillars
+  pillarsEyebrow?: string;
+  pillarsTitle?: string;
+  pillarsDescription?: string;
+  pillars?: Array<{
+    title: string;
+    description: string;
+    icon?: string;
+  }>;
+
+  // CTA Banner
+  ctaTag?: string;
+  ctaBgImage?: string;
+  ctaTitle?: string;
+  ctaDescription?: string;
+  ctaBtnText?: string;
+  ctaBtnLink?: string;
+}
+
+export async function getProductPageData(uri?: string): Promise<ProductPageData | null> {
+  const fallbackData: ProductPageData = {
+    label: "Enterprise Software Platforms",
+    heroBgImage: "",
+    title: "Platforms Built to |Accelerate Enterprise.",
+    description:
+      "Engineered for resilience, scalability, and mission-critical performance across modern enterprise workloads.",
+    trustCheckmarks: [
+      "VPC & Sovereign Deployment",
+      "100% Zero Vendor Lock-In",
+      "Sub-Second Event Latency",
+      "SOC 2 Type II & ISO 27001 Certified",
+    ],
+    heroFormBadge: "REQUEST DEMO",
+    heroFormTitle: "Experience Our Platforms",
+    heroFormSubtitle: "Connect with our enterprise solution architects for a live interactive demo.",
+    heroFormBtnText: "Request Platform Demo",
+    heroFormNote: "🔒 Enterprise confidentiality guaranteed. No spam.",
+    showSpotlight: true,
+    spotlightEyebrow: "Flagship Platform Spotlight",
+    spotlightBadge: "Enterprise Ready • v4.2",
+    flagshipSlug: "",
+    spotlightSlug: "",
+    spotlightCtaText: "Explore Platform",
+    catalogEyebrow: "Available Solutions",
+    catalogTitle: "Enterprise Product Catalog",
+    catalogSearchPlaceholder: "Search platforms by name, capability, or stack...",
+    postsCount: 6,
+    productsCount: 6,
+    category: "",
+    categorySlug: "",
+    catalogLoadMoreBtnText: "Load More",
+    catalogNoResultsTitle: "No matching software platforms found",
+    catalogNoResultsDescription: "Try searching with different keywords or clearing your active filters.",
+    catalogResetBtnText: "Reset Filters",
+    pillarsEyebrow: "Enterprise Standards",
+    pillarsTitle: "Architected for Mission-Critical |Enterprise Environments.",
+    pillarsDescription:
+      "Every Hutech software product is built according to defense-in-depth principles, guaranteeing zero vendor lock-in, open APIs, and continuous regulatory adherence.",
+    pillars: [
+      {
+        title: "VPC & Sovereign Deployment",
+        description:
+          "Deploy entirely in your private cloud (AWS VPC, GCP VPC, Azure VNet) or on-premise Kubernetes clusters with 100% data residency.",
+        icon: "server",
+      },
+      {
+        title: "Sub-Second Event Latency",
+        description:
+          "Engineered on high-throughput event buses and distributed workers to guarantee real-time orchestration under peak global loads.",
+        icon: "zap",
+      },
+      {
+        title: "Zero Vendor Lock-In",
+        description:
+          "Built with open OpenAPI standards, exportable state definitions, and cloud-agnostic containers so you always maintain complete ownership.",
+        icon: "globe",
+      },
+      {
+        title: "Continuous Compliance",
+        description:
+          "Audited continuously against SOC 2 Type II, ISO 27001, HIPAA, and GDPR frameworks with automated policy-as-code enforcement.",
+        icon: "lock",
+      },
+    ],
+    ctaTag: "Ready When You Are",
+    ctaBgImage: "",
+    ctaTitle: "Turn your best ideas\ninto |real momentum.",
+    ctaDescription: "See how our proprietary platforms can transform the way your organization works.",
+    ctaBtnText: "Book Your Personalized Demo",
+    ctaBtnLink: "/contact",
+  };
+
+  const resolveMediaMap = async (rawNode: any, restBase: string): Promise<Map<number, string>> => {
+    const mediaMap = new Map<number, string>();
+    if (!rawNode) return mediaMap;
+
+    const candidates = [
+      rawNode.heroBgImage ?? rawNode.hero_bg_image,
+      rawNode.ctaBgImage ?? rawNode.cta_bg_image,
+      rawNode.pillar1Icon ?? rawNode.pillar1_icon,
+      rawNode.pillar2Icon ?? rawNode.pillar2_icon,
+      rawNode.pillar3Icon ?? rawNode.pillar3_icon,
+      rawNode.pillar4Icon ?? rawNode.pillar4_icon,
+      rawNode.slide1Image ?? rawNode.slide1_image,
+      rawNode.slide2Image ?? rawNode.slide2_image,
+      rawNode.slide3Image ?? rawNode.slide3_image,
+      rawNode.slide4Image ?? rawNode.slide4_image,
+    ];
+
+    const idsToFetch: number[] = [];
+    for (const c of candidates) {
+      if (typeof c === "number" && c > 0) {
+        idsToFetch.push(c);
+      } else if (typeof c === "string" && /^\d+$/.test(c.trim())) {
+        idsToFetch.push(parseInt(c.trim(), 10));
+      } else if (typeof c === "object" && c && (c.id || c.ID)) {
+        const id = c.id || c.ID;
+        if (typeof id === "number" && id > 0) idsToFetch.push(id);
+      }
+    }
+
+    const uniqueIds = Array.from(new Set(idsToFetch));
+    if (uniqueIds.length > 0) {
+      await Promise.all(
+        uniqueIds.map(async (id) => {
+          try {
+            const res = await fetch(`${restBase}/wp-json/wp/v2/media/${id}`, {
+              ...(process.env.NODE_ENV === "development" ? { cache: "no-store" } : { next: { revalidate: 3600 } }),
+            });
+            if (res.ok) {
+              const m = await res.json();
+              const url = m.source_url || m.guid?.rendered || "";
+              if (url) mediaMap.set(id, url);
+            }
+          } catch {}
+        })
+      );
+    }
+    return mediaMap;
+  };
+
+  const mapFields = (node: any, mediaMap?: Map<number, string>): ProductPageData => {
+    const getImg = (val: any, fallback: string) => {
+      if (!val) return fallback;
+      if (typeof val === "number" && mediaMap?.has(val)) return mediaMap.get(val)!;
+      if (typeof val === "string") {
+        if (/^\d+$/.test(val.trim())) {
+          const num = parseInt(val.trim(), 10);
+          if (mediaMap?.has(num)) return mediaMap.get(num)!;
+        }
+        return val;
+      }
+      if (typeof val === "object" && val) {
+        const id = val.id || val.ID;
+        if (typeof id === "number" && mediaMap?.has(id)) return mediaMap.get(id)!;
+        return val.source_url || val.sourceUrl || val.mediaItemUrl || val.url || val.guid?.rendered || fallback;
+      }
+      return fallback;
+    };
+
+    const getIconImg = (val: any) => {
+      if (!val) return "";
+      if (typeof val === "number" && mediaMap?.has(val)) return mediaMap.get(val)!;
+      if (typeof val === "string") {
+        if (/^\d+$/.test(val.trim())) {
+          const num = parseInt(val.trim(), 10);
+          if (mediaMap?.has(num)) return mediaMap.get(num)!;
+        }
+        return val;
+      }
+      if (typeof val === "object" && val) {
+        const id = val.id || val.ID;
+        if (typeof id === "number" && mediaMap?.has(id)) return mediaMap.get(id)!;
+        return val.source_url || val.sourceUrl || val.mediaItemUrl || val.url || val.guid?.rendered || "";
+      }
+      return "";
+    };
+    const slides = [
+      (node.slide1Title || node.slide1_title) && {
+        id: "slide1",
+        label: node.slide1Label || node.slide1_label || "Command Center",
+        tag: node.slide1Tag || node.slide1_tag || "Workflow Orchestration",
+        title: node.slide1Title || node.slide1_title || "Autonomous Workflow Orchestration",
+        description: node.slide1Description || node.slide1_description || "",
+        metric: node.slide1Metric || node.slide1_metric || "3.2x Faster Delivery",
+        path: node.slide1Path || node.slide1_path || "lumacore.platform/workflows",
+        image: getImg(node.slide1Image || node.slide1_image, "https://images.unsplash.com/photo-1550751827-4bd374c3f58b?auto=format&fit=crop&q=80&w=1400"),
+      },
+      (node.slide2Title || node.slide2_title) && {
+        id: "slide2",
+        label: node.slide2Label || node.slide2_label || "Telemetry Graph",
+        tag: node.slide2Tag || node.slide2_tag || "Operational Intelligence",
+        title: node.slide2Title || node.slide2_title || "Real-Time Context & Knowledge Graph",
+        description: node.slide2Description || node.slide2_description || "",
+        metric: node.slide2Metric || node.slide2_metric || "< 90s MTTR Response",
+        path: node.slide2Path || node.slide2_path || "lumacore.platform/telemetry",
+        image: getImg(node.slide2Image || node.slide2_image, "https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&q=80&w=1400"),
+      },
+      (node.slide3Title || node.slide3_title) && {
+        id: "slide3",
+        label: node.slide3Label || node.slide3_label || "Governance Engine",
+        tag: node.slide3Tag || node.slide3_tag || "Continuous Compliance",
+        title: node.slide3Title || node.slide3_title || "Policy-Driven Governance Guardrails",
+        description: node.slide3Description || node.slide3_description || "",
+        metric: node.slide3Metric || node.slide3_metric || "100% Policy Adherence",
+        path: node.slide3Path || node.slide3_path || "lumacore.platform/governance",
+        image: getImg(node.slide3Image || node.slide3_image, "https://images.unsplash.com/photo-1504639725590-34d0984388bd?auto=format&fit=crop&q=80&w=1400"),
+      },
+      (node.slide4Title || node.slide4_title) && {
+        id: "slide4",
+        label: node.slide4Label || node.slide4_label || "Private VPC Mesh",
+        tag: node.slide4Tag || node.slide4_tag || "Edge Topology",
+        title: node.slide4Title || node.slide4_title || "Sovereign Private Cloud Deployment",
+        description: node.slide4Description || node.slide4_description || "",
+        metric: node.slide4Metric || node.slide4_metric || "99.99% Availability SLA",
+        path: node.slide4Path || node.slide4_path || "lumacore.platform/vpc-mesh",
+        image: getImg(node.slide4Image || node.slide4_image, "https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&q=80&w=1400"),
+      },
+    ].filter(Boolean) as any[];
+
+    const pillars = [
+      (node.pillar1Title || node.pillar1_title) && {
+        title: node.pillar1Title || node.pillar1_title,
+        description: node.pillar1Description || node.pillar1_description || "",
+        icon: getIconImg(node.pillar1Icon || node.pillar1_icon) || "server",
+      },
+      (node.pillar2Title || node.pillar2_title) && {
+        title: node.pillar2Title || node.pillar2_title,
+        description: node.pillar2Description || node.pillar2_description || "",
+        icon: getIconImg(node.pillar2Icon || node.pillar2_icon) || "zap",
+      },
+      (node.pillar3Title || node.pillar3_title) && {
+        title: node.pillar3Title || node.pillar3_title,
+        description: node.pillar3Description || node.pillar3_description || "",
+        icon: getIconImg(node.pillar3Icon || node.pillar3_icon) || "globe",
+      },
+      (node.pillar4Title || node.pillar4_title) && {
+        title: node.pillar4Title || node.pillar4_title,
+        description: node.pillar4Description || node.pillar4_description || "",
+        icon: getIconImg(node.pillar4Icon || node.pillar4_icon) || "lock",
+      },
+    ].filter(Boolean) as any[];
+
+    const trustCheckmarks = [
+      node.trustCheckmark1 || node.trust_checkmark_1 || node.trustCheckmark_1,
+      node.trustCheckmark2 || node.trust_checkmark_2 || node.trustCheckmark_2,
+      node.trustCheckmark3 || node.trust_checkmark_3 || node.trustCheckmark_3,
+      node.trustCheckmark4 || node.trust_checkmark_4 || node.trustCheckmark_4,
+    ].filter(Boolean);
+
+    let parsedCategory = "";
+    let parsedCategorySlug = "";
+    if (node.category) {
+      if (typeof node.category === "string") {
+        parsedCategory = node.category;
+        parsedCategorySlug = node.category.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      } else if (node.category.nodes && Array.isArray(node.category.nodes) && node.category.nodes.length > 0) {
+        parsedCategory = node.category.nodes[0].name || "";
+        parsedCategorySlug = node.category.nodes[0].slug || "";
+      } else if (Array.isArray(node.category) && node.category.length > 0) {
+        if (typeof node.category[0] === "string") {
+          parsedCategory = node.category[0];
+          parsedCategorySlug = node.category[0].toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        } else if (typeof node.category[0] === "object") {
+          parsedCategory = node.category[0].name || "";
+          parsedCategorySlug = node.category[0].slug || "";
+        }
+      } else if (typeof node.category === "object") {
+        parsedCategory = node.category.name || "";
+        parsedCategorySlug = node.category.slug || "";
+      }
+    }
+
+    if (!parsedCategorySlug && (node.productCategory || node.product_category)) {
+      const pc = node.productCategory || node.product_category;
+      if (typeof pc === "string") {
+        parsedCategory = pc;
+        parsedCategorySlug = pc.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      } else if (pc.nodes && pc.nodes[0]) {
+        parsedCategory = pc.nodes[0].name || "";
+        parsedCategorySlug = pc.nodes[0].slug || "";
+      }
+    }
+
+    const countRaw =
+      node.postsCount ??
+      node.posts_count ??
+      node.productsCount ??
+      node.products_count ??
+      node.catalogInitialCount ??
+      node.catalog_initial_count;
+    const parsedCount = countRaw ? parseInt(String(countRaw), 10) : (fallbackData.postsCount || 6);
+
+    let flagshipSlug = "";
+    let flagshipProductId: string | number | undefined;
+    let flagshipTitle = "";
+
+    const rawFp = node.flagshipProduct ?? node.flagship_product;
+    const fp = Array.isArray(rawFp) ? rawFp[0] : rawFp;
+
+    if (fp) {
+      if (typeof fp === "string") {
+        if (/^\d+$/.test(fp.trim())) {
+          flagshipProductId = parseInt(fp.trim(), 10);
+        } else {
+          flagshipSlug = fp.trim();
+        }
+      } else if (typeof fp === "number") {
+        flagshipProductId = fp;
+      } else if (typeof fp === "object") {
+        flagshipSlug = fp.slug || fp.post_name || "";
+        flagshipTitle = fp.title?.rendered || fp.title || fp.post_title || "";
+        flagshipProductId = fp.databaseId || fp.ID || fp.id;
+      }
+    }
+
+    if (!flagshipSlug && (node.spotlightSlug || node.spotlight_slug)) {
+      flagshipSlug = node.spotlightSlug || node.spotlight_slug;
+    }
+
+    return {
+      label: node.heroLabel || node.hero_label || fallbackData.label,
+      heroBgImage: getImg(node.heroBgImage || node.hero_bg_image, ""),
+      title: node.heroTitle || node.hero_title || fallbackData.title,
+      description: node.heroDescription || node.hero_description || fallbackData.description,
+      trustCheckmarks: trustCheckmarks.length > 0 ? trustCheckmarks : fallbackData.trustCheckmarks,
+      heroFormBadge: node.heroFormBadge || node.hero_form_badge || fallbackData.heroFormBadge,
+      heroFormTitle: node.heroFormTitle || node.hero_form_title || fallbackData.heroFormTitle,
+      heroFormSubtitle: node.heroFormSubtitle || node.hero_form_subtitle || fallbackData.heroFormSubtitle,
+      heroFormBtnText: node.heroFormBtnText || node.hero_form_btn_text || fallbackData.heroFormBtnText,
+      heroFormNote: node.heroFormNote || node.hero_form_note || fallbackData.heroFormNote,
+      showSpotlight:
+        node.showSpotlight !== undefined || node.show_spotlight !== undefined
+          ? Boolean(node.showSpotlight ?? node.show_spotlight)
+          : fallbackData.showSpotlight,
+      spotlightEyebrow: node.spotlightEyebrow || node.spotlight_eyebrow || fallbackData.spotlightEyebrow,
+      spotlightBadge: node.spotlightBadge || node.spotlight_badge || fallbackData.spotlightBadge,
+      flagshipProduct: fp,
+      flagshipProductId,
+      flagshipTitle,
+      flagshipSlug: flagshipSlug || "",
+      spotlightSlug: flagshipSlug || "",
+      spotlightCtaText: node.spotlightCtaText || node.spotlight_cta_text || fallbackData.spotlightCtaText,
+      spotlightSlides: slides.length > 0 ? slides : fallbackData.spotlightSlides,
+      catalogEyebrow: node.catalogEyebrow || node.catalog_eyebrow || fallbackData.catalogEyebrow,
+      catalogTitle: node.catalogTitle || node.catalog_title || fallbackData.catalogTitle,
+      catalogSearchPlaceholder:
+        node.catalogSearchPlaceholder || node.catalog_search_placeholder || fallbackData.catalogSearchPlaceholder,
+      postsCount: parsedCount,
+      productsCount: parsedCount,
+      category: parsedCategory || fallbackData.category,
+      categorySlug: parsedCategorySlug || fallbackData.categorySlug,
+      catalogLoadMoreBtnText:
+        node.catalogLoadMoreBtnText || node.catalog_load_more_btn_text || fallbackData.catalogLoadMoreBtnText,
+      catalogNoResultsTitle:
+        node.catalogNoResultsTitle || node.catalog_no_results_title || fallbackData.catalogNoResultsTitle,
+      catalogNoResultsDescription:
+        node.catalogNoResultsDescription ||
+        node.catalog_no_results_description ||
+        fallbackData.catalogNoResultsDescription,
+      catalogResetBtnText:
+        node.catalogResetBtnText || node.catalog_reset_btn_text || fallbackData.catalogResetBtnText,
+      pillarsEyebrow: node.pillarsEyebrow || node.pillars_eyebrow || fallbackData.pillarsEyebrow,
+      pillarsTitle: node.pillarsTitle || node.pillars_title || fallbackData.pillarsTitle,
+      pillarsDescription: node.pillarsDescription || node.pillars_description || fallbackData.pillarsDescription,
+      pillars: pillars.length > 0 ? pillars : fallbackData.pillars,
+      ctaTag: node.ctaTag || node.cta_tag || fallbackData.ctaTag,
+      ctaBgImage: getImg(node.ctaBgImage || node.cta_bg_image, ""),
+      ctaTitle: node.ctaTitle || node.cta_title || fallbackData.ctaTitle,
+      ctaDescription: node.ctaDescription || node.cta_description || fallbackData.ctaDescription,
+      ctaBtnText: node.ctaBtnText || node.cta_btn_text || fallbackData.ctaBtnText,
+      ctaBtnLink: node.ctaBtnLink || node.cta_btn_link || fallbackData.ctaBtnLink,
+    };
+  };
+
+  const enrichData = async (mapped: ProductPageData, restBase: string): Promise<ProductPageData> => {
+    // If flagshipProductId is present but flagshipSlug or flagshipTitle is missing, resolve it from REST API
+    if (mapped.flagshipProductId && (!mapped.flagshipSlug || !mapped.flagshipTitle)) {
+      try {
+        const pts = ["hutech_product", "product", "pages", "posts"];
+        for (const pt of pts) {
+          const r = await fetch(`${restBase}/wp-json/wp/v2/${pt}/${mapped.flagshipProductId}`, {
+            ...(process.env.NODE_ENV === "development" ? { cache: "no-store" } : { next: { revalidate: 60 } }),
+          });
+          if (r.ok) {
+            const it = await r.json();
+            if (it) {
+              if (it.slug && !mapped.flagshipSlug) {
+                mapped.flagshipSlug = it.slug;
+                mapped.spotlightSlug = it.slug;
+              }
+              if ((it.title?.rendered || it.title) && !mapped.flagshipTitle) {
+                mapped.flagshipTitle = it.title?.rendered || it.title || "";
+              }
+              break;
+            }
+          }
+        }
+      } catch {
+        // ignore resolution error
+      }
+    }
+
+    // Ensure any numeric media IDs in heroBgImage, ctaBgImage, pillars are resolved to media URLs
+    const mediaIds = new Set<number>();
+    if (mapped.heroBgImage && /^\d+$/.test(mapped.heroBgImage.trim())) {
+      mediaIds.add(parseInt(mapped.heroBgImage.trim(), 10));
+    }
+    if (mapped.ctaBgImage && /^\d+$/.test(mapped.ctaBgImage.trim())) {
+      mediaIds.add(parseInt(mapped.ctaBgImage.trim(), 10));
+    }
+    for (const p of mapped.pillars || []) {
+      if (p.icon && /^\d+$/.test(p.icon.trim())) {
+        mediaIds.add(parseInt(p.icon.trim(), 10));
+      }
+    }
+
+    if (mediaIds.size > 0) {
+      await Promise.all(
+        Array.from(mediaIds).map(async (id) => {
+          try {
+            const res = await fetch(`${restBase}/wp-json/wp/v2/media/${id}`, {
+              ...(process.env.NODE_ENV === "development" ? { cache: "no-store" } : { next: { revalidate: 3600 } }),
+            });
+            if (res.ok) {
+              const m = await res.json();
+              const url = m.source_url || m.guid?.rendered || "";
+              if (url) {
+                if (mapped.heroBgImage === String(id)) mapped.heroBgImage = url;
+                if (mapped.ctaBgImage === String(id)) mapped.ctaBgImage = url;
+                for (const p of mapped.pillars || []) {
+                  if (p.icon === String(id)) p.icon = url;
+                }
+              }
+            }
+          } catch {}
+        })
+      );
+    }
+
+    return mapped;
+  };
+
+  // 1. Try GraphQL Query
+  try {
+    const fieldsSubquery = `
+      heroLabel
+      heroBgImage
+      heroTitle
+      heroDescription
+      trustCheckmark1
+      trustCheckmark2
+      trustCheckmark3
+      trustCheckmark4
+      heroFormBadge
+      heroFormTitle
+      heroFormSubtitle
+      heroFormBtnText
+      heroFormNote
+      showSpotlight
+      spotlightEyebrow
+      spotlightBadge
+      spotlightCtaText
+      postsCount
+      catalogEyebrow
+      catalogTitle
+      catalogSearchPlaceholder
+      catalogLoadMoreBtnText
+      catalogNoResultsTitle
+      catalogNoResultsDescription
+      catalogResetBtnText
+      pillarsEyebrow
+      pillarsTitle
+      pillarsDescription
+      pillar1Title
+      pillar1Description
+      pillar1Icon
+      pillar2Title
+      pillar2Description
+      pillar2Icon
+      pillar3Title
+      pillar3Description
+      pillar3Icon
+      pillar4Title
+      pillar4Description
+      pillar4Icon
+      ctaTag
+      ctaBgImage
+      ctaTitle
+      ctaDescription
+      ctaBtnText
+      ctaBtnLink
+    `;
+
+    const raw = await fetchGraphQL(`
+      query GetProductListPageData {
+        productsPage: pageBy(uri: "/products/") {
+          title
+          excerpt
+          productListFields {
+            ${fieldsSubquery}
+          }
+          productPageSettings {
+            pageTitle
+            pageDescription
+            pageLabel
+            ctaTitle
+            ctaBtnText
+            ctaBtnLink
+          }
+        }
+        productsPageSlug: pageBy(uri: "products") {
+          title
+          excerpt
+          productListFields {
+            ${fieldsSubquery}
+          }
+          productPageSettings {
+            pageTitle
+            pageDescription
+            pageLabel
+            ctaTitle
+            ctaBtnText
+            ctaBtnLink
+          }
+        }
+        pages(where: { name: "products" }) {
+          nodes {
+            title
+            excerpt
+            productListFields {
+              ${fieldsSubquery}
+            }
+            productPageSettings {
+              pageTitle
+              pageDescription
+              pageLabel
+              ctaTitle
+              ctaBtnText
+              ctaBtnLink
+            }
+          }
+        }
+      }
+    `);
+
+    const pageNode =
+      (raw as any)?.data?.productsPage ||
+      (raw as any)?.data?.productsPageSlug ||
+      (raw as any)?.data?.pages?.nodes?.[0];
+    const node = pageNode?.productListFields;
+    const legacy = pageNode?.productPageSettings;
+
+    if (node && Object.keys(node).some((k) => node[k] !== null && node[k] !== undefined && node[k] !== "")) {
+      const endpoint = process.env.NEXT_PUBLIC_WORDPRESS_API_URL || "http://localhost/hutech-website/graphql";
+      const restBase = endpoint.replace(/\/graphql\/?$/i, "");
+      const mediaMap = await resolveMediaMap(node, restBase);
+      const mapped = mapFields(node, mediaMap);
+      // If flagshipProduct wasn't in GraphQL response, check REST for acf.flagshipProduct
+      if (!mapped.flagshipProductId && !mapped.flagshipSlug) {
+        try {
+          const res = await fetch(`${restBase}/wp-json/wp/v2/pages?slug=products&_embed`, {
+            ...(process.env.NODE_ENV === "development" ? { cache: "no-store" } : { next: { revalidate: 60 } }),
+          });
+          if (res.ok) {
+            const items = await res.json();
+            if (Array.isArray(items) && items.length > 0) {
+              const p = items[0];
+              const acf = p.productListFields || p.acf || {};
+              const fp = acf.flagshipProduct ?? acf.flagship_product;
+              if (fp) {
+                if (typeof fp === "object") {
+                  mapped.flagshipSlug = fp.slug || fp.post_name || mapped.flagshipSlug;
+                  mapped.flagshipTitle = fp.title?.rendered || fp.title || fp.post_title || mapped.flagshipTitle;
+                  mapped.flagshipProductId = fp.databaseId || fp.ID || fp.id;
+                  mapped.flagshipProduct = fp;
+                } else if (typeof fp === "number" || /^\d+$/.test(String(fp).trim())) {
+                  mapped.flagshipProductId = parseInt(String(fp).trim(), 10);
+                } else if (typeof fp === "string") {
+                  mapped.flagshipSlug = fp.trim();
+                }
+              }
+            }
+          }
+        } catch {}
+      }
+      return await enrichData(mapped, restBase);
+    }
+
+    if (legacy && (legacy.pageTitle || legacy.pageDescription)) {
+      return {
+        ...fallbackData,
+        label: legacy.pageLabel || fallbackData.label,
+        title: legacy.pageTitle || fallbackData.title,
+        description: legacy.pageDescription || fallbackData.description,
+        ctaTitle: legacy.ctaTitle || fallbackData.ctaTitle,
+        ctaBtnText: legacy.ctaBtnText || fallbackData.ctaBtnText,
+        ctaBtnLink: legacy.ctaBtnLink || fallbackData.ctaBtnLink,
+      };
+    }
+  } catch (err) {
+    console.warn("[WP] GraphQL getProductPageData error, falling back to REST:", err);
+  }
+
+  // 2. Resilient REST API Fallback
+  try {
+    const endpoint = process.env.NEXT_PUBLIC_WORDPRESS_API_URL || "http://localhost/hutech-website/graphql";
+    const restBase = endpoint.replace(/\/graphql\/?$/i, "");
+    const res = await fetch(`${restBase}/wp-json/wp/v2/pages?slug=products&_embed`, {
+      ...(process.env.NODE_ENV === "development" ? { cache: "no-store" } : { next: { revalidate: 60 } }),
+    });
+
+    if (res.ok) {
+      const items = await res.json();
+      if (Array.isArray(items) && items.length > 0) {
+        const p = items[0];
+        const fields = p.productListFields || p.acf || {};
+        if (Object.keys(fields).length > 0) {
+          const mediaMap = await resolveMediaMap(fields, restBase);
+          const mapped = mapFields(fields, mediaMap);
+          return await enrichData(mapped, restBase);
+        }
+      }
+    }
+  } catch (restErr) {
+    console.warn("[WP] REST getProductPageData error:", restErr);
+  }
+
+  return fallbackData;
+}
+
+export async function getProductsList(options?: {
+  categorySlug?: string;
+  categoryName?: string;
+  limit?: number;
+}): Promise<ProductItem[]> {
+  const normCatSlug = (options?.categorySlug || "").toLowerCase().trim();
+  const normCatName = (options?.categoryName || "").toLowerCase().trim();
+  const limit = options?.limit && options.limit > 0 ? options.limit : 100;
+
+  let wpProducts: ProductItem[] = [];
+
+  // 1. Try WPGraphQL query for hutechProducts CPT
+  try {
+    const raw = await fetchGraphQL(`
+      query GetHutechProductsCatalog($first: Int!) {
+        hutechProducts(first: $first) {
+          nodes {
+            id
+            databaseId
+            slug
+            title
+            excerpt
+            featuredImage {
+              node {
+                sourceUrl
+              }
+            }
+            productCategories {
+              nodes {
+                name
+                slug
+              }
+            }
+            productTags {
+              nodes {
+                name
+                slug
+              }
+            }
+            productPageFields {
+              heroBadge
+              heroTitle
+              heroDescription
+              heroImage {
+                node {
+                  sourceUrl
+                }
+              }
+              iconName
+              accentColor
+              version
+              featured
+              category
+              dashboardVelocity
+              dashboardVelocityLabel
+              dashboardActiveTasks
+              dashboardActiveTasksLabel
+              feature1Title
+              feature2Title
+              feature3Title
+              feature4Title
+              securityBadges
+              ctaText
+            }
+          }
+        }
+      }
+    `, { first: limit });
+
+    const nodes = (raw as any)?.data?.hutechProducts?.nodes;
+    if (Array.isArray(nodes) && nodes.length > 0) {
+      wpProducts = nodes.map((node: any) => {
+        const f = node.productPageFields || node.acf || {};
+        const featuredImg = node.featuredImage?.node?.sourceUrl || imgUrl(f.heroImage) || "";
+        const terms = node.productCategories?.nodes || [];
+        const categoryName = terms.length > 0 ? terms[0].name : (f.category || "Enterprise Platform");
+        const categorySlug = terms.length > 0 ? terms[0].slug : "";
+
+        // Extract metrics dynamically from product inner page
+        const stat1Val = f.dashboardVelocity || f.heroDashVelocity || f.overviewStat1Value || "99.9%";
+        const stat1Label = f.dashboardVelocityLabel || f.heroDashVelocityLabel || f.overviewStat1Label || "Availability";
+        const stat2Val = f.dashboardActiveTasks || f.heroDashActiveTasks || f.overviewStat2Value || "100k+";
+        const stat2Label = f.dashboardActiveTasksLabel || f.heroDashActiveTasksLabel || f.overviewStat2Label || "Active Ops";
+
+        const capabilities = [
+          f.feature1Title,
+          f.feature2Title,
+          f.feature3Title,
+          f.feature4Title,
+        ].filter(Boolean);
+
+        let complianceList: string[] = ["SOC 2 Type II", "ISO 27001"];
+        if (f.securityBadges) {
+          const rawBadges = f.securityBadges;
+          if (typeof rawBadges === "string") {
+            complianceList = rawBadges.split(",").map((s: string) => s.trim()).filter(Boolean);
+          } else if (Array.isArray(rawBadges)) {
+            complianceList = rawBadges;
+          }
+        }
+
+        return {
+          id: node.slug || String(node.databaseId || node.id),
+          databaseId: node.databaseId ? String(node.databaseId) : undefined,
+          wpId: node.databaseId ? String(node.databaseId) : undefined,
+          slug: node.slug || String(node.id),
+          title: node.title || "Platform",
+          category: categoryName,
+          categorySlug,
+          tagline: f.heroBadge || f.overviewSectionTag || "Enterprise Platform",
+          description: stripHtml(node.excerpt || f.heroDescription || "Proprietary enterprise platform."),
+          badge: f.heroBadge || "Enterprise",
+          version: f.version || "v1.0",
+          featured: Boolean(f.featured || node.slug === "lumacore"),
+          image: featuredImg || "https://images.unsplash.com/photo-1550751827-4bd374c3f58b?auto=format&fit=crop&q=80&w=1200",
+          iconName: (f.iconName || "sparkles") as any,
+          accentColor: f.accentColor || "#0171c1",
+          stats: [
+            { value: stat1Val, label: stat1Label },
+            { value: stat2Val, label: stat2Label },
+          ],
+          capabilities: capabilities.length > 0 ? capabilities : [
+            "Automated Workflow Engine",
+            "Real-Time Telemetry",
+            "Zero Trust Governance",
+            "Cloud-Native Scalability",
+          ],
+          compliance: complianceList,
+          ctaText: f.ctaText || `Explore ${node.title || "Platform"}`,
+        };
+      });
+    }
+  } catch (err) {
+    // GraphQL fallback to REST
+  }
+
+  // 2. If GraphQL didn't return items, query WP REST API
+  if (wpProducts.length === 0) {
+    const endpoint = process.env.NEXT_PUBLIC_WORDPRESS_API_URL || "http://localhost/hutech-website/graphql";
+    const restBase = endpoint.replace(/\/graphql\/?$/i, '');
+    const postTypes = ["hutech_product", "product"];
+
+    for (const pt of postTypes) {
+      try {
+        const res = await fetch(`${restBase}/wp-json/wp/v2/${pt}?_embed&per_page=${limit}`, {
+          ...(process.env.NODE_ENV === "development" ? { cache: "no-store" } : { next: { revalidate: 60 } }),
+        });
+        if (res.ok) {
+          const items = await res.json();
+          if (Array.isArray(items) && items.length > 0) {
+            wpProducts = items.map((item: any) => {
+              const f = item.productFields || item.productPageFields || item.acf || {};
+              const featuredImg = item._embedded?.['wp:featuredmedia']?.[0]?.source_url || '';
+              const terms = item._embedded?.['wp:term']?.[0] || [];
+              const categoryName = terms.length > 0 ? terms[0].name : (f.category || "Enterprise Platform");
+              const categorySlug = terms.length > 0 ? terms[0].slug : "";
+
+              // Extract metrics dynamically from product inner page
+              const stat1Val = f.dashboardVelocity || f.dashboard_velocity || f.heroDashVelocity || f.hero_dash_velocity || f.overviewStat1Value || f.overview_stat_1_val || "99.9%";
+              const stat1Label = f.dashboardVelocityLabel || f.overviewStat1Label || f.overview_stat_1_label || "Availability";
+              const stat2Val = f.dashboardActiveTasks || f.dashboard_active_tasks || f.heroDashActiveTasks || f.hero_dash_active_tasks || f.overviewStat2Value || f.overview_stat_2_val || "100k+";
+              const stat2Label = f.dashboardActiveTasksLabel || f.overviewStat2Label || f.overview_stat_2_label || "Active Ops";
+
+              // Extract capabilities from inner page features
+              const capabilities = [
+                f.feature1Title || f.feature_1_title,
+                f.feature2Title || f.feature_2_title,
+                f.feature3Title || f.feature_3_title,
+                f.feature4Title || f.feature_4_title,
+              ].filter(Boolean);
+
+              // Extract security / compliance from inner page
+              let complianceList: string[] = ["SOC 2 Type II", "ISO 27001"];
+              if (f.securityBadges || f.security_badges) {
+                const rawBadges = f.securityBadges || f.security_badges;
+                if (typeof rawBadges === "string") {
+                  complianceList = rawBadges.split(",").map((s: string) => s.trim()).filter(Boolean);
+                } else if (Array.isArray(rawBadges)) {
+                  complianceList = rawBadges;
+                }
+              }
+
+              return {
+                id: item.slug || String(item.id),
+                databaseId: String(item.id),
+                wpId: String(item.id),
+                slug: item.slug || String(item.id),
+                title: item.title?.rendered || item.title || "Platform",
+                category: categoryName,
+                categorySlug,
+                tagline: f.heroBadge || f.hero_badge || f.overviewSectionTag || f.overview_tag || "Enterprise Platform",
+                description: item.excerpt?.rendered?.replace(/<[^>]+>/g, '').trim() || f.heroDescription || f.hero_description || "Proprietary enterprise platform.",
+                badge: f.heroBadge || f.hero_badge || "Enterprise",
+                version: f.version || "v1.0",
+                featured: Boolean(f.featured || f.is_featured || item.slug === "lumacore"),
+                image: featuredImg || f.heroImage || f.hero_image || "https://images.unsplash.com/photo-1550751827-4bd374c3f58b?auto=format&fit=crop&q=80&w=1200",
+                iconName: (f.iconName || f.icon_name || "sparkles") as any,
+                accentColor: f.accentColor || f.accent_color || "#0171c1",
+                stats: [
+                  { value: stat1Val, label: stat1Label },
+                  { value: stat2Val, label: stat2Label },
+                ],
+                capabilities: capabilities.length > 0 ? capabilities : [
+                  "Automated Workflow Engine",
+                  "Real-Time Telemetry",
+                  "Zero Trust Governance",
+                  "Cloud-Native Scalability",
+                ],
+                compliance: complianceList,
+                ctaText: f.ctaText || f.heroPrimaryCtaText || f.hero_primary_cta_text || `Explore ${item.title?.rendered || item.title || "Platform"}`,
+              };
+            });
+            break;
+          }
+        }
+      } catch (err) { }
+    }
+  }
+
+  // Merge with default products so local demo platforms exist if WP has none
+  let finalProducts: ProductItem[] = [];
+  if (wpProducts.length > 0) {
+    const slugsInWp = new Set(wpProducts.map((p) => p.slug.toLowerCase()));
+    const remainingDefaults = DEFAULT_PRODUCTS.filter((p) => !slugsInWp.has(p.slug.toLowerCase()));
+    finalProducts = [...wpProducts, ...remainingDefaults];
+  } else {
+    finalProducts = DEFAULT_PRODUCTS;
+  }
+
+  // 3. Filter by category if category filter is requested from ACF
+  if (normCatSlug || normCatName) {
+    const filtered = finalProducts.filter((p: any) => {
+      const pCat = (p.category || "").toLowerCase();
+      const pCatSlug = (p.categorySlug || "").toLowerCase();
+      if (normCatSlug && (pCatSlug === normCatSlug || pCat.includes(normCatSlug))) {
+        return true;
+      }
+      if (normCatName && (pCat === normCatName || pCat.includes(normCatName))) {
+        return true;
+      }
+      return false;
+    });
+    if (filtered.length > 0) {
+      finalProducts = filtered;
+    }
+  }
+
+  if (limit && limit > 0 && finalProducts.length > limit) {
+    finalProducts = finalProducts.slice(0, limit);
+  }
+
+  return finalProducts;
+}
+
+export function transformService2Node(node: any, defaultData = MASTER_PAGE_DATA): any {
+  const f = node.service2Fields || node.acf || {};
+  const base = defaultData;
+
+  const parseLines = (str?: string, defaultLines: string[] = []): string[] => {
+    if (!str || typeof str !== "string" || !str.trim()) return defaultLines;
+    return str.split(/\r?\n+/).map((s) => s.trim()).filter(Boolean);
+  };
+
+  return {
+    meta: {
+      title: node.title?.rendered || node.title || base.meta.title,
+      description: f.s2HeroDescription || base.meta.description,
+      url: node.uri || base.meta.url,
+    },
+    hero: {
+      eyebrow: f.s2HeroEyebrow || base.hero.eyebrow,
+      tagline: f.s2HeroTagline || base.hero.tagline,
+      headline: f.s2HeroHeadline || `${base.hero.headlineStart} |${base.hero.headlineGrad}`,
+      headlineStart: base.hero.headlineStart,
+      headlineGrad: base.hero.headlineGrad,
+      description: f.s2HeroDescription || base.hero.description,
+      cta1Text: f.s2HeroCta1Text || "Start Modernization Journey",
+      cta1Url: f.s2HeroCta1Url || "/contact",
+      cta2Text: f.s2HeroCta2Text || "Explore Legacy Stacks",
+      cta2Url: f.s2HeroCta2Url || "#technology-stacks",
+      cta3Text: f.s2HeroCta3Text || "Discover Agentic AI",
+      cta3Url: f.s2HeroCta3Url || "#agentic-platform",
+      checks: parseLines(f.s2HeroChecks, base.hero.checks),
+      stats: [1, 2, 3, 4].map((num, i) => {
+        const fallback = base.hero.stats[i] || { strong: "", span: "" };
+        return {
+          strong: f[`s2HeroStat${num}Strong`] || fallback.strong,
+          span: f[`s2HeroStat${num}Span`] || fallback.span,
+        };
+      }),
+      orbitCenterBadge: f.s2HeroOrbitCenterBadge || "AGENTIC AI",
+      orbitCenterSubtitle: f.s2HeroOrbitCenterSubtitle || "Platform Orchestrator",
+      pills: [1, 2, 3, 4].map((num) => ({
+        title: f[`s2HeroPill${num}Title`] || "",
+        subtitle: f[`s2HeroPill${num}Subtitle`] || "",
+      })),
+    },
+    intro: {
+      tagline: f.s2IntroTagline || base.intro.tagline,
+      heading: f.s2IntroHeading || base.intro.heading,
+      description1: f.s2IntroDescription1 || base.intro.description1,
+      description2: f.s2IntroDescription2 || base.intro.description2,
+      ctaText: f.s2IntroCtaText || "Request an Application Assessment",
+      ctaUrl: f.s2IntroCtaUrl || "/contact",
+      approachBadge: f.s2IntroApproachBadge || "OUR ENGINEERING APPROACH",
+      approachTitle: f.s2IntroApproachTitle || base.intro.approachTitle,
+      approachDescription: f.s2IntroApproachDescription || base.intro.approachDescription,
+      points: parseLines(f.s2IntroPoints, base.intro.points),
+      outcome: f.s2IntroOutcome || base.intro.outcome,
+    },
+    challengesTagline: f.s2ChallengesTagline || "WHY MODERNIZE",
+    challengesHeading: f.s2ChallengesHeading || "Is Your Legacy Technology |Holding Back Business Innovation?",
+    challengesDescription: f.s2ChallengesDescription || "Legacy applications often remain essential to enterprise operations. However, outdated architectures, aging technology stacks, and increasing maintenance costs can limit an organization’s ability to innovate, scale, and secure digital workflows.",
+    challenges: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num, i) => {
+      const fallback = base.challenges[i] || { challenge: "", impact: "", icon: "Cpu" };
+      return {
+        challenge: f[`challenge${num}Title`] || fallback.challenge,
+        impact: f[`challenge${num}Impact`] || fallback.impact,
+        icon: f[`challenge${num}Icon`] || fallback.icon,
+      };
+    }),
+    techGridTagline: f.s2TechGridTagline || "TECHNOLOGY-SPECIFIC MODERNIZATION",
+    techGridHeading: f.s2TechGridHeading || "Specialized Modernization Across |Major Legacy Technologies",
+    techGridDescription: f.s2TechGridDescription || "Hutech provides dedicated modernization frameworks, automated code intelligence, and specialized engineering for the industry's most common legacy technology platforms.",
+    capabilitiesTagline: f.s2CapabilitiesTagline || "CORE CAPABILITIES",
+    capabilitiesHeading: f.s2CapabilitiesHeading || "End-to-End Legacy Application |Modernization Services",
+    capabilitiesDescription: f.s2CapabilitiesDescription || "Hutech provides comprehensive application modernization services designed to help enterprises assess, transform, migrate, and optimize legacy software systems combining modern engineering practices with AI-assisted development and intelligent automation.",
+    capabilities: [1, 2, 3, 4, 5, 6].map((num, i) => {
+      const fallback = base.capabilities[i] || {
+        number: `0${num}`,
+        title: "",
+        subtitle: "",
+        description: "",
+        icon: "Search",
+        features: [],
+        businessValue: "",
+      };
+      return {
+        number: f[`cap${num}Number`] || fallback.number,
+        title: f[`cap${num}Title`] || fallback.title,
+        subtitle: f[`cap${num}Subtitle`] || fallback.subtitle,
+        description: f[`cap${num}Description`] || fallback.description,
+        icon: f[`cap${num}Icon`] || fallback.icon,
+        features: parseLines(f[`cap${num}Features`], fallback.features),
+        businessValue: f[`cap${num}BusinessValue`] || fallback.businessValue,
+      };
+    }),
+    platform: {
+      tagline: f.s2PlatformTagline || base.platform.tagline,
+      title: f.s2PlatformTitle || base.platform.title,
+      description: f.s2PlatformDescription || base.platform.description,
+      features: [1, 2, 3, 4, 5, 6].map((num, i) => {
+        const fallback = base.platform.features[i] || { title: "", description: "" };
+        return {
+          title: f[`platformFeat${num}Title`] || fallback.title,
+          description: f[`platformFeat${num}Desc`] || fallback.description,
+        };
+      }),
+      comparisonTable: [1, 2, 3, 4, 5, 6, 7].map((num, i) => {
+        const fallback = base.platform.comparisonTable[i] || { dimension: "", traditional: "", agentic: "" };
+        return {
+          dimension: f[`comparison${num}Dimension`] || fallback.dimension,
+          traditional: f[`comparison${num}Traditional`] || fallback.traditional,
+          agentic: f[`comparison${num}Agentic`] || fallback.agentic,
+        };
+      }),
+    },
+    methodologyTagline: f.s2MethodologyTagline || "OUR METHODOLOGY",
+    methodologyHeading: f.s2MethodologyHeading || "How Hutech Modernizes |Legacy Applications Using AI",
+    methodologyDescription: f.s2MethodologyDescription || "Hutech follows a structured modernization methodology combining enterprise architecture expertise, AI-assisted engineering, and modern software development practices.",
+    methodology: [1, 2, 3, 4, 5].map((num, i) => ({
+      num: f[`step${num}Number`] || `0${num}`,
+      title: f[`step${num}Title`] || "",
+      subtitle: f[`step${num}Subtitle`] || "",
+      desc: f[`step${num}Desc`] || "",
+      outcome: f[`step${num}Outcome`] || "",
+    })),
+    strategiesTagline: f.s2StrategiesTagline || "STRATEGY FRAMEWORK",
+    strategiesHeading: f.s2StrategiesHeading || "Gartner's 7 Rs: Choosing the |Right Modernization Strategy",
+    strategiesDescription: f.s2StrategiesDescription || "Selecting the right application modernization strategy depends on technical architecture, application complexity, business criticality, modernization goals, and organizational timelines.",
+    strategies: [1, 2, 3, 4, 5, 6, 7].map((num, i) => {
+      const fallback = base.strategies[i] || { strategy: "", action: "", description: "", idealScenario: "" };
+      return {
+        strategy: f[`strat${num}Name`] || fallback.strategy,
+        action: f[`strat${num}Action`] || fallback.action,
+        description: f[`strat${num}Desc`] || fallback.description,
+        idealScenario: f[`strat${num}IdealScenario`] || fallback.idealScenario,
+      };
+    }),
+    benefitsTagline: f.s2BenefitsTagline || "BUSINESS OUTCOMES",
+    benefitsHeading: f.s2BenefitsHeading || "Business Benefits of AI-Powered |Legacy Modernization",
+    benefitsDescription: f.s2BenefitsDescription || "Modernizing legacy applications is more than a technology upgrade. It is an opportunity to improve business agility, optimize IT operational expenses, and create a solid foundation for digital innovation.",
+    businessBenefits: [1, 2, 3, 4, 5, 6, 7, 8].map((num, i) => {
+      const fallback = base.businessBenefits[i] || { title: "", description: "", icon: "Zap" };
+      return {
+        title: f[`benefit${num}Title`] || fallback.title,
+        description: f[`benefit${num}Desc`] || fallback.description,
+        icon: f[`benefit${num}Icon`] || fallback.icon,
+      };
+    }),
+    industriesTagline: f.s2IndustriesTagline || "CROSS-INDUSTRY EXPERTISE",
+    industriesHeading: f.s2IndustriesHeading || "Legacy Application Modernization |Across Industries",
+    industriesDescription: f.s2IndustriesDescription || "Every industry operates with specific regulatory constraints, legacy architectures, and business priorities. Hutech delivers tailored modernization strategies across key industry domains.",
+    industries: [1, 2, 3, 4, 5, 6].map((num, i) => {
+      const fallback = base.industries[i] || { name: "", description: "" };
+      return {
+        name: f[`ind${num}Name`] || fallback.name,
+        description: f[`ind${num}Desc`] || fallback.description,
+      };
+    }),
+    whyTagline: f.s2WhyTagline || "WHY HUTECH SOLUTIONS",
+    whyHeading: f.s2WhyHeading || "Why Choose Hutech for |Legacy Application Modernization?",
+    whyDescription: f.s2WhyDescription || "Hutech combines deep enterprise software engineering experience with AI-assisted software intelligence and our proprietary Agentic Development Platform.",
+    whyChooseHutech: [1, 2, 3, 4, 5, 6, 7].map((num, i) => {
+      const fallback = base.whyChooseHutech[i] || { num: `0${num}`, title: "", description: "" };
+      return {
+        num: f[`why${num}Num`] || fallback.num,
+        title: f[`why${num}Title`] || fallback.title,
+        description: f[`why${num}Desc`] || fallback.description,
+      };
+    }),
+    faqsHeading: f.s2FaqsHeading || "Frequently Asked |Questions",
+    faqs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+      .map((num, i) => {
+        const q = f[`faq${num}Question`];
+        const a = f[`faq${num}Answer`];
+        if (q || a) {
+          return { question: q || "", answer: a || "" };
+        }
+        return base.faqs[i] || null;
+      })
+      .filter(Boolean),
+    cta: {
+      tagline: f.s2CtaTagline || "LET'S BUILD WHAT'S NEXT",
+      heading: f.s2CtaHeading || "Ready to Give Your Legacy Applications |a Future?",
+      description: f.s2CtaDescription || "Connect with Hutech’s enterprise software architects to explore an AI-powered modernization roadmap tailored to your business, infrastructure, and technology landscape.",
+      primaryButtonText: f.s2CtaButtonText || "Schedule an Architecture Assessment",
+      primaryButtonUrl: f.s2CtaButtonUrl || "/contact",
+      secondaryButtonText: f.s2CtaSecondaryText || "Email Our Team Directly",
+      secondaryButtonUrl: f.s2CtaSecondaryUrl || "mailto:contact@hutechsolutions.ai?subject=Legacy%20Application%20Modernization%20Consultation",
+    },
+  };
+}
+
+export async function getService2PageData(uri: string, slug?: string): Promise<any> {
+  const normSlug = (slug || (uri || "").split("/").filter(Boolean).pop() || "legacy-application-modernization").toLowerCase().trim();
+  const endpoint = process.env.NEXT_PUBLIC_WORDPRESS_API_URL || "http://localhost/hutech-website/graphql";
+  const restBase = endpoint.replace('/graphql', '');
+
+  const postTypes = ["hutech_service", "pages", "hutech_product", "hutech_industry", "posts"];
+  for (const pt of postTypes) {
+    try {
+      const res = await fetch(`${restBase}/wp-json/wp/v2/${pt}?slug=${normSlug}&_embed`, {
+        next: { revalidate: 60 }
+      });
+      if (res.ok) {
+        const items = await res.json();
+        if (Array.isArray(items) && items.length > 0) {
+          const item = items[0];
+          if (item.service2Fields || item.acf) {
+            return transformService2Node(item, MASTER_PAGE_DATA);
+          }
+        }
+      }
+    } catch (err) { }
+  }
+
+  // Fallback to MASTER_PAGE_DATA
+  return MASTER_PAGE_DATA;
 }
