@@ -346,8 +346,10 @@ const RECRUIT_PRO_API_URL =
   process.env.RECRUIT_PRO_API_URL?.replace(/\/+$/, "") ||
   "https://apis.recruitpro.hutechsolutions.in";
 
+// Company (job board) ID whose jobs are shown on the website.
+// Change RECRUIT_PRO_COMPANY_ID in .env to switch companies; the default is the ABC test company.
 const RECRUIT_PRO_BOARD_ID =
-  process.env.RECRUIT_PRO_COMPANY_ID || "8bbf3624-215a-48a8-8eab-eb814fc60d48";
+  process.env.RECRUIT_PRO_COMPANY_ID?.trim() || "fd6fc5dd-acfa-49d4-8920-cbea543bafb3";
 
 // const RECRUIT_PRO_TOKEN =
 //   process.env.RECRUIT_PRO_TOKEN ||
@@ -533,11 +535,8 @@ function mapRecruitProJob(raw: RecruitProJob) {
  */
 export async function getRecruitProJobs() {
   try {
-    const url =
-      "https://apis.recruitpro.hutechsolutions.in/api/jobs/board/8bbf3624-215a-48a8-8eab-eb814fc60d48";
-    // const token =
-    //   process.env.RECRUIT_PRO_TOKEN ||
-    //   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiI3MmZiNDcyMC0wOWI2LTQ5ZjUtOGI4MS1jZWQxYmYzOTcyZGMiLCJlbWFpbCI6ImdsYWRzdG9uQGh1dGVjaHNvbHV0aW9ucy5jb20iLCJyb2xlIjoicmVjcnVpdGVyIiwiY29tcGFueUlkIjoiODljNTQ5MzktN2IyNC00ZWRkLWE5MjgtZTVlMGNlZDY3MjE5IiwibmFtZSI6IlphbWVlciIsImlhdCI6MTc4NjM1ODI2MiwiZXhwIjoxNzg2OTYzMDYyfQ.TalHIz05g8iwdrhiY01wwJvojVtndqNENzJbGLq9SuM";
+    // Jobs shown on the site depend on RECRUIT_PRO_COMPANY_ID (see .env).
+    const url = `${RECRUIT_PRO_API_URL}/api/jobs/board/${encodeURIComponent(RECRUIT_PRO_BOARD_ID)}`;
 
     const res = await fetch(url, {
       headers: {
