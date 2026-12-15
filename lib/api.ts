@@ -346,8 +346,10 @@ const RECRUIT_PRO_API_URL =
   process.env.RECRUIT_PRO_API_URL?.replace(/\/+$/, "") ||
   "https://apis.recruitpro.hutechsolutions.in";
 
+// Company (job board) ID whose jobs are shown on the website.
+// Change RECRUIT_PRO_COMPANY_ID in .env to switch companies; the default is the ABC test company.
 const RECRUIT_PRO_BOARD_ID =
-  process.env.RECRUIT_PRO_COMPANY_ID || "eb655550-e813-4c9c-96ba-852388101be8";
+  process.env.RECRUIT_PRO_COMPANY_ID?.trim() || "fd6fc5dd-acfa-49d4-8920-cbea543bafb3";
 
 // const RECRUIT_PRO_TOKEN =
 //   process.env.RECRUIT_PRO_TOKEN ||
@@ -536,7 +538,9 @@ function mapRecruitProJob(raw: RecruitProJob) {
  */
 export async function getRecruitProJobs() {
   try {
-    const url = `${RECRUIT_PRO_API_URL}/api/jobs/board/${RECRUIT_PRO_BOARD_ID}`;
+    // Jobs shown on the site depend on RECRUIT_PRO_COMPANY_ID (see .env).
+    const url = `${RECRUIT_PRO_API_URL}/api/jobs/board/${encodeURIComponent(RECRUIT_PRO_BOARD_ID)}`;
+
     const res = await fetch(url, {
       headers: {
         "Content-Type": "application/json",
