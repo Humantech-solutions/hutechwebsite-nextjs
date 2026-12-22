@@ -291,7 +291,8 @@ export async function submitDocumentRequest(payload: DocumentRequestPayload): Pr
 }
 
 /**
- * Submits a job application (with resume upload) to the Hutech career API.
+ * Submits a job application (with resume upload) to RecruitPro.
+ * RecruitPro matches the job from the /careers/<slug> part of pageUrl.
  */
 export async function submitCareerForm(payload: CareerFormPayload): Promise<boolean> {
   const { pageTitle, pageUrl } = getPageMeta("Careers - Hutech Solutions");
@@ -311,7 +312,12 @@ export async function submitCareerForm(payload: CareerFormPayload): Promise<bool
   formData.append("resume", payload.resume);
 
   try {
-    const response = await fetch(`${API_BASE_URL}/api/career/apply`, {
+    // This runs in the browser, so the override needs the NEXT_PUBLIC_ prefix.
+    const recruitProUrl =
+      process.env.NEXT_PUBLIC_RECRUIT_PRO_API_URL?.replace(/\/+$/, "") ||
+      "https://apis.recruitpro.hutechsolutions.in";
+
+    const response = await fetch(`${recruitProUrl}/api/career/apply`, {
       method: "POST",
       body: formData,
     });
@@ -349,7 +355,11 @@ const RECRUIT_PRO_API_URL =
 // Company (job board) ID whose jobs are shown on the website.
 // Change RECRUIT_PRO_COMPANY_ID in .env to switch companies; the default is the ABC test company.
 const RECRUIT_PRO_BOARD_ID =
+<<<<<<< HEAD
   process.env.RECRUIT_PRO_COMPANY_ID?.trim() || "fd6fc5dd-acfa-49d4-8920-cbea543bafb3";
+=======
+  process.env.RECRUIT_PRO_COMPANY_ID?.trim() || "134f8b80-ad0c-40cb-939e-4f84f0e90b76";
+>>>>>>> main
 
 // const RECRUIT_PRO_TOKEN =
 //   process.env.RECRUIT_PRO_TOKEN ||
@@ -461,28 +471,30 @@ function mapRecruitProJob(raw: RecruitProJob) {
   const superpowersBullets = parseBulletPoints(raw.superpowers);
   const benefitsBullets = parseBulletPoints(raw.benefits);
 
-  // Derive department from title keywords
+  // Prefer department from RecruitPro API if provided, otherwise derive from title keywords
   const titleLower = raw.title.toLowerCase();
-  let department = "Engineering";
-  if (titleLower.includes("design") || titleLower.includes("ui") || titleLower.includes("ux"))
-    department = "Design";
-  else if (titleLower.includes("sales") || titleLower.includes("business"))
-    department = "Sales & Business";
-  else if (titleLower.includes("data") || titleLower.includes("ai") || titleLower.includes("ml"))
-    department = "Data & AI";
-  else if (
-    titleLower.includes("devops") ||
-    titleLower.includes("cloud") ||
-    titleLower.includes("sre")
-  )
-    department = "DevOps & Cloud";
-  else if (
-    titleLower.includes("manager") ||
-    titleLower.includes("lead") ||
-    titleLower.includes("senior") ||
-    titleLower.includes("project")
-  )
-    department = "Management";
+  let department = raw.department?.trim() || "Engineering";
+  if (!raw.department?.trim()) {
+    if (titleLower.includes("design") || titleLower.includes("ui") || titleLower.includes("ux"))
+      department = "Design";
+    else if (titleLower.includes("sales") || titleLower.includes("business"))
+      department = "Sales & Business";
+    else if (titleLower.includes("data") || titleLower.includes("ai") || titleLower.includes("ml"))
+      department = "Data & AI";
+    else if (
+      titleLower.includes("devops") ||
+      titleLower.includes("cloud") ||
+      titleLower.includes("sre")
+    )
+      department = "DevOps & Cloud";
+    else if (
+      titleLower.includes("manager") ||
+      titleLower.includes("lead") ||
+      titleLower.includes("senior") ||
+      titleLower.includes("project")
+    )
+      department = "Management";
+  }
 
   const ctcRange = raw.minCtc && raw.maxCtc ? `₹${raw.minCtc}L – ₹${raw.maxCtc}L` : "";
 
@@ -531,7 +543,8 @@ function mapRecruitProJob(raw: RecruitProJob) {
 
 /**
  * Fetches all enabled jobs from the RecruitPro HR platform.
- * Falls back to an empty array on any network or parse error.
+ * Falls back to matching Hutech jobs via /api/careers + /api/jobs/public
+ * if the configured board ID returns empty.
  */
 export async function getRecruitProJobs() {
   try {
@@ -545,20 +558,48 @@ export async function getRecruitProJobs() {
       next: { revalidate: 0 },
     });
 
-    if (!res.ok) {
-      console.warn(
-        "[RecruitPro] Failed to fetch jobs:",
-        res.status,
-        "from URL:",
-        url,
-        "- Returning empty array."
-      );
-      return [];
+    if (res.ok) {
+      const data = await res.json();
+      const jobs: RecruitProJob[] = data?.jobs || [];
+      const enabledJobs = jobs.filter((j) => j.enabled !== false);
+      if (enabledJobs.length > 0) {
+        return enabledJobs.map(mapRecruitProJob);
+      }
+    } else {
+      console.warn("[RecruitPro] Board fetch failed:", res.status, "from URL:", url);
     }
 
-    const data = await res.json();
-    const jobs: RecruitProJob[] = data?.jobs || [];
-    return jobs.filter((j) => j.enabled !== false).map(mapRecruitProJob);
+    // Fallback: resolve Hutech's active jobs via /api/careers + /api/jobs/public
+    // so stale board IDs in env config still render Hutech openings without client jobs.
+    const [careersRes, publicRes] = await Promise.all([
+      fetch(`${RECRUIT_PRO_API_URL}/api/careers`, {
+        headers: { "Content-Type": "application/json" },
+        next: { revalidate: 0 },
+      }),
+      fetch(`${RECRUIT_PRO_API_URL}/api/jobs/public`, {
+        headers: { "Content-Type": "application/json" },
+        next: { revalidate: 0 },
+      }),
+    ]);
+
+    if (careersRes.ok && publicRes.ok) {
+      const careersData = await careersRes.json();
+      const publicData = await publicRes.json();
+      const hutechJobIds = new Set<string>(
+        ((careersData?.jobs || []) as Array<{ id?: string; companyName?: string }>)
+          .filter((j) => j.id && (j.companyName || "").toLowerCase().includes("hutech"))
+          .map((j) => j.id as string)
+      );
+
+      if (hutechJobIds.size > 0) {
+        const publicJobs: RecruitProJob[] = publicData?.jobs || [];
+        return publicJobs
+          .filter((j) => j.enabled !== false && hutechJobIds.has(j.id))
+          .map(mapRecruitProJob);
+      }
+    }
+
+    return [];
   } catch (err) {
     console.warn("[RecruitPro] getRecruitProJobs error:", err, "- Returning empty array.");
     return [];

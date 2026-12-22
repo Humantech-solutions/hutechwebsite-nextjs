@@ -1,8 +1,8 @@
-import type { NextConfig } from "next";
-
-const nextConfig: NextConfig = {
+/** @type {import('next').NextConfig} */
+const nextConfig = {
   compress: true,
   images: {
+    dangerouslyAllowLocalIP: process.env.NODE_ENV === "development",
     deviceSizes: [640, 828, 1080, 1200, 1536, 1920],
     imageSizes: [16, 32, 48, 64, 96, 128, 256, 384, 512],
     minimumCacheTTL: 31536000,
@@ -19,7 +19,7 @@ const nextConfig: NextConfig = {
     ],
   },
   reactStrictMode: true,
-  experimental: { serverActions: { bodySizeLimit: '50mb' } },
+  experimental: { serverActions: { bodySizeLimit: "50mb" } },
   async headers() {
     return [
       {
@@ -46,14 +46,14 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       {
-        source: '/:path*',
+        source: "/:path*",
         has: [
           {
-            type: 'host',
-            value: 'www.hutechsolutions.ai',
+            type: "host",
+            value: "www.hutechsolutions.ai",
           },
         ],
-        destination: 'https://hutechsolutions.ai/:path*',
+        destination: "https://hutechsolutions.ai/:path*",
         permanent: true,
       },
     ];
