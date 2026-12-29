@@ -291,7 +291,8 @@ export async function submitDocumentRequest(payload: DocumentRequestPayload): Pr
 }
 
 /**
- * Submits a job application (with resume upload) to the Hutech career API.
+ * Submits a job application (with resume upload) to RecruitPro.
+ * RecruitPro matches the job from the /careers/<slug> part of pageUrl.
  */
 export async function submitCareerForm(payload: CareerFormPayload): Promise<boolean> {
   const { pageTitle, pageUrl } = getPageMeta("Careers - Hutech Solutions");
@@ -311,7 +312,12 @@ export async function submitCareerForm(payload: CareerFormPayload): Promise<bool
   formData.append("resume", payload.resume);
 
   try {
-    const response = await fetch(`${API_BASE_URL}/api/career/apply`, {
+    // This runs in the browser, so the override needs the NEXT_PUBLIC_ prefix.
+    const recruitProUrl =
+      process.env.NEXT_PUBLIC_RECRUIT_PRO_API_URL?.replace(/\/+$/, "") ||
+      "https://apis.recruitpro.hutechsolutions.in";
+
+    const response = await fetch(`${recruitProUrl}/api/career/apply`, {
       method: "POST",
       body: formData,
     });
@@ -349,7 +355,7 @@ const RECRUIT_PRO_API_URL =
 // Company (job board) ID whose jobs are shown on the website.
 // Change RECRUIT_PRO_COMPANY_ID in .env to switch companies; the default is the ABC test company.
 const RECRUIT_PRO_BOARD_ID =
-  process.env.RECRUIT_PRO_COMPANY_ID?.trim() || "fd6fc5dd-acfa-49d4-8920-cbea543bafb3";
+  process.env.RECRUIT_PRO_COMPANY_ID?.trim() || "7c8053f5-34f0-491d-a6dd-80ef18396f66";
 
 // const RECRUIT_PRO_TOKEN =
 //   process.env.RECRUIT_PRO_TOKEN ||
