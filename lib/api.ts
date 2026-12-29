@@ -355,11 +355,7 @@ const RECRUIT_PRO_API_URL =
 // Company (job board) ID whose jobs are shown on the website.
 // Change RECRUIT_PRO_COMPANY_ID in .env to switch companies; the default is the ABC test company.
 const RECRUIT_PRO_BOARD_ID =
-<<<<<<< HEAD
   process.env.RECRUIT_PRO_COMPANY_ID?.trim() || "fd6fc5dd-acfa-49d4-8920-cbea543bafb3";
-=======
-  process.env.RECRUIT_PRO_COMPANY_ID?.trim() || "134f8b80-ad0c-40cb-939e-4f84f0e90b76";
->>>>>>> main
 
 // const RECRUIT_PRO_TOKEN =
 //   process.env.RECRUIT_PRO_TOKEN ||
